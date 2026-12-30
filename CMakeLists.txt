@@ -1,0 +1,67 @@
+cmake_minimum_required(VERSION 3.24)
+project(fo4_spatial_audio LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(MSVC)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
+include(CTest)
+
+add_library(spatial_project_options INTERFACE)
+target_include_directories(spatial_project_options INTERFACE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+)
+target_compile_definitions(spatial_project_options INTERFACE
+    NOMINMAX
+    WIN32_LEAN_AND_MEAN
+    UNICODE
+    _UNICODE
+)
+if(MSVC)
+    target_compile_options(spatial_project_options INTERFACE
+        /W4
+        /WX
+        /permissive-
+        /EHsc
+    )
+endif()
+
+add_library(spatial_core STATIC
+    src/core/math_spatial.cpp
+    src/core/correlation.cpp
+    src/core/filter_svf.cpp
+    src/core/resampler.cpp
+    src/core/quantum_queue.cpp
+    src/core/submix_graph.cpp
+    src/config/ini_config.cpp
+    src/config/logger.cpp
+)
+target_link_libraries(spatial_core
+    PUBLIC spatial_project_options
+    PRIVATE ole32 avrt uuid user32
+)
+
+if(BUILD_TESTING)
+    add_executable(unit_tests
+        tests/test_main.cpp
+        tests/test_types_smoke.cpp
+        tests/test_math_spatial.cpp
+        tests/test_correlation.cpp
+        tests/test_filter_resampler.cpp
+        tests/test_quantum_queue.cpp
+        tests/test_submix_graph.cpp
+        tests/test_ini_config.cpp
+    )
+    target_link_libraries(unit_tests PRIVATE
+        spatial_core
+        ole32
+        avrt
+        uuid
+        user32
+    )
+    add_test(NAME unit_tests COMMAND unit_tests)
+endif()

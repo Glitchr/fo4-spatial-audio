@@ -1,0 +1,237 @@
+#include "test_framework.h"
+#include "config/ini_config.h"
+#include "config/logger.h"
+
+#include <windows.h>
+#include <filesystem>
+#include <fstream>
+#include <string>
+
+using namespace fo4_spatial;
+namespace fs = std::filesystem;
+
+namespace {
+
+struct ScopedTempDir {
+    fs::path dir;
+    explicit ScopedTempDir(const std::wstring& suffix) {
+        wchar_t tmp[MAX_PATH] = {};
+        GetTempPathW(MAX_PATH, tmp);
+        dir = fs::path(tmp) / (L"fo4_spatial_test_" + suffix + L"_" + std::to_wstring(GetCurrentProcessId()));
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+        fs::create_directories(dir, ec);
+    }
+    ~ScopedTempDir() {
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+    }
+};
+
+void WriteTextFile(const fs::path& p, const std::string& content) {
+    std::ofstream ofs(p, std::ios::binary | std::ios::trunc);
+    ofs << content;
+    ofs.flush();
+}
+
+void BumpFileWriteTime(const fs::path& p, int64_t deltaSeconds) {
+    HANDLE h = CreateFileW(
+        p.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h != INVALID_HANDLE_VALUE) {
+        FILETIME ft{};
+        GetFileTime(h, nullptr, nullptr, &ft);
+        ULARGE_INTEGER uli{};
+        uli.LowPart = ft.dwLowDateTime;
+        uli.HighPart = ft.dwHighDateTime;
+        uli.QuadPart += static_cast<uint64_t>(deltaSeconds * 10000000LL);
+        ft.dwLowDateTime = uli.LowPart;
+        ft.dwHighDateTime = uli.HighPart;
+        SetFileTime(h, nullptr, nullptr, &ft);
+        CloseHandle(h);
+    }
+}
+
+} // namespace
+
+TEST_CASE(IniConfig_MissingFilesReturnExactDefaults) {
+    ScopedTempDir tmp(L"missing");
+    BridgeConfig cfg = LoadBridgeConfig(
+        (tmp.dir / L"does_not_exist.ini").wstring(),
+        (tmp.dir / L"also_missing.ini").wstring());
+
+    REQUIRE(cfg.enabled == true);
+    REQUIRE(cfg.mode == BridgeMode::Unified);
+    REQUIRE(cfg.stereoBedMode == StereoBedMode::Stereo);
+    REQUIRE_EQ(cfg.maxDynamicObjects, 128u);
+    REQUIRE_NEAR(cfg.distanceScale, 0.0f, 1e-6f);
+    REQUIRE(cfg.stereoEmitterMode == StereoEmitterMode::Downmix);
+    REQUIRE(cfg.bypassEffectSubmixes == false);
+    REQUIRE_EQ(cfg.toggleHotkey, 0x7Au);
+    REQUIRE(cfg.toggleHotkeyShift == true);
+    REQUIRE(cfg.logLevel == LogLevel::Info);
+}
+
+TEST_CASE(IniConfig_MalformedAndOutOfRangeValuesFallbackSafely) {
+    ScopedTempDir tmp(L"malformed");
+    fs::path ini = tmp.dir / L"bad.ini";
+    WriteTextFile(ini,
+        "; comment line\n"
+        "[General]\n"
+        "Enabled = maybe\n"
+        "Mode = hyper3d\n"
+        "StereoBedMode = quad\n"
+        "MaxDynamicObjects = -42\n"
+        "DistanceScale = not_a_float\n"
+        "StereoEmitterMode = 99\n"
+        "BypassEffectSubmixes = potato\n"
+        "ToggleHotkey = 0xZZZZ\n"
+        "ToggleHotkeyShift = huh\n"
+        "[Logging]\n"
+        "Level = verbose_max\n");
+
+    BridgeConfig cfg{};
+    REQUIRE(OverlayIniFile(ini.wstring(), cfg));
+    REQUIRE(cfg.enabled == true);
+    REQUIRE(cfg.mode == BridgeMode::Unified);
+    REQUIRE(cfg.stereoBedMode == StereoBedMode::Stereo);
+    REQUIRE_EQ(cfg.maxDynamicObjects, 128u);
+    REQUIRE_NEAR(cfg.distanceScale, 0.0f, 1e-6f);
+    REQUIRE(cfg.stereoEmitterMode == StereoEmitterMode::Downmix);
+    REQUIRE(cfg.bypassEffectSubmixes == false);
+    REQUIRE_EQ(cfg.toggleHotkey, 0x7Au);
+    REQUIRE(cfg.toggleHotkeyShift == true);
+    REQUIRE(cfg.logLevel == LogLevel::Info);
+}
+
+TEST_CASE(IniConfig_PrecedenceRootThenMcmTypedKeys) {
+    ScopedTempDir tmp(L"precedence");
+    fs::path rootIni = tmp.dir / L"x3daudio1_7_spatial.ini";
+    fs::path mcmIni = tmp.dir / L"SpatialAudioBridge.ini";
+
+    WriteTextFile(rootIni,
+        "[General]\n"
+        "Enabled = true\n"
+        "Mode = split\n"
+        "StereoBedMode = speakers\n"
+        "MaxDynamicObjects = 64\n"
+        "DistanceScale = 0.25\n"
+        "StereoEmitterMode = split\n"
+        "BypassEffectSubmixes = true\n"
+        "ToggleHotkey = 0x79\n"
+        "ToggleHotkeyShift = false\n"
+        "[Logging]\n"
+        "Level = warn\n");
+
+    // Verify root INI alone
+    BridgeConfig rootOnly = LoadBridgeConfig(rootIni.wstring());
+    REQUIRE(rootOnly.enabled == true);
+    REQUIRE(rootOnly.mode == BridgeMode::Split);
+    REQUIRE(rootOnly.stereoBedMode == StereoBedMode::Speakers);
+    REQUIRE_EQ(rootOnly.maxDynamicObjects, 64u);
+    REQUIRE_NEAR(rootOnly.distanceScale, 0.25f, 1e-5f);
+    REQUIRE(rootOnly.stereoEmitterMode == StereoEmitterMode::Split);
+    REQUIRE(rootOnly.bypassEffectSubmixes == true);
+    REQUIRE_EQ(rootOnly.toggleHotkey, 0x79u);
+    REQUIRE(rootOnly.toggleHotkeyShift == false);
+    REQUIRE(rootOnly.logLevel == LogLevel::Warn);
+
+    // Now write MCM typed INI overriding subset of keys (MCM wins over root; hotkey preserved from root)
+    WriteTextFile(mcmIni,
+        "[General]\n"
+        "bEnabled = 0\n"
+        "iMode = 0\n"
+        "iStereoBedMode = 0\n"
+        "iMaxDynamicObjects = 96\n"
+        "fDistanceScale = 0.75\n"
+        "iStereoEmitterMode = 2\n"
+        "bBypassEffectSubmixes = 0\n"
+        "[Logging]\n"
+        "iLogLevel = 4\n");
+
+    BridgeConfig merged = LoadBridgeConfig(rootIni.wstring(), mcmIni.wstring());
+    REQUIRE(merged.enabled == false);
+    REQUIRE(merged.mode == BridgeMode::Unified);
+    REQUIRE(merged.stereoBedMode == StereoBedMode::Stereo);
+    REQUIRE_EQ(merged.maxDynamicObjects, 96u);
+    REQUIRE_NEAR(merged.distanceScale, 0.75f, 1e-5f);
+    REQUIRE(merged.stereoEmitterMode == StereoEmitterMode::Bed);
+    REQUIRE(merged.bypassEffectSubmixes == false);
+    REQUIRE_EQ(merged.toggleHotkey, 0x79u);      // preserved from root INI
+    REQUIRE(merged.toggleHotkeyShift == false);  // preserved from root INI
+    REQUIRE(merged.logLevel == LogLevel::Debug);
+}
+
+TEST_CASE(IniConfig_ConfigWatcherDetectsChangesAndStreamRebuild) {
+    ScopedTempDir tmp(L"watcher");
+    fs::path rootIni = tmp.dir / L"x3daudio1_7_spatial.ini";
+    fs::path mcmIni = tmp.dir / L"SpatialAudioBridge.ini";
+
+    WriteTextFile(rootIni,
+        "[General]\n"
+        "Mode = unified\n"
+        "StereoBedMode = stereo\n"
+        "MaxDynamicObjects = 128\n");
+
+    ConfigWatcher watcher;
+    watcher.Initialize(rootIni.wstring(), mcmIni.wstring());
+
+    BridgeConfig updated{};
+    bool needsRebuild = true;
+
+    // No change -> returns false
+    REQUIRE(!watcher.PollIfChanged(updated, needsRebuild));
+    REQUIRE(!needsRebuild);
+
+    // Update non-stream-rebuilding setting in root INI
+    WriteTextFile(rootIni,
+        "[General]\n"
+        "Mode = unified\n"
+        "StereoBedMode = stereo\n"
+        "MaxDynamicObjects = 80\n");
+    BumpFileWriteTime(rootIni, 2);
+
+    REQUIRE(watcher.PollIfChanged(updated, needsRebuild));
+    REQUIRE(!needsRebuild);
+    REQUIRE_EQ(updated.maxDynamicObjects, 80u);
+
+    // Now create MCM INI changing StereoBedMode -> requires stream rebuild!
+    WriteTextFile(mcmIni,
+        "[General]\n"
+        "iStereoBedMode = 1\n");
+
+    REQUIRE(watcher.PollIfChanged(updated, needsRebuild));
+    REQUIRE(needsRebuild);
+    REQUIRE(updated.stereoBedMode == StereoBedMode::Speakers);
+
+    // Subsequent poll with no changes returns false again
+    REQUIRE(!watcher.PollIfChanged(updated, needsRebuild));
+}
+
+TEST_CASE(IniConfig_ResolveLogPathAndSessionLoggerFallback) {
+    ScopedTempDir tmp(L"logger");
+    fs::path writableLog = tmp.dir / L"x3daudio1_7_spatial.log";
+    fs::path fallbackDir = tmp.dir / L"fallback_dir";
+
+    // Writable primary path succeeds directly
+    std::wstring resolved = ResolveLogPath(writableLog.wstring(), fallbackDir.wstring());
+    REQUIRE(resolved == writableLog.wstring());
+
+    // Unwritable primary path (e.g., inside a non-existent directory) falls back to fallbackDir
+    fs::path badPrimary = tmp.dir / L"no_such_dir" / L"nested" / L"x3daudio1_7_spatial.log";
+    std::wstring fallbackResolved = ResolveLogPath(badPrimary.wstring(), fallbackDir.wstring());
+    REQUIRE(fallbackResolved == (fallbackDir / L"x3daudio1_7_spatial.log").wstring());
+
+    // SessionLogger writes filtered messages and flushes cleanly
+    SessionLogger logger;
+    REQUIRE(logger.Open(badPrimary.wstring(), LogLevel::Info, fallbackDir.wstring()));
+    REQUIRE(logger.ActivePath() == fallbackResolved);
+    logger.Log(LogLevel::Debug, "debug-should-not-appear");
+    logger.Log(LogLevel::Info, "hello spatial %d", 128);
+    logger.Close();
+
+    std::ifstream ifs(fallbackResolved);
+    std::string content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    REQUIRE(content.find("debug-should-not-appear") == std::string::npos);
+    REQUIRE(content.find("hello spatial 128") != std::string::npos);
+}

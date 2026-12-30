@@ -4,6 +4,8 @@ covers:
   - "README.md"
   - "docs/STATUS.md"
   - "docs/agents/**"
+  - "tests/test_framework.h"
+  - "tests/test_main.cpp"
 ---
 # Project Structure
 
@@ -14,11 +16,17 @@ Repository layout and file placement rules for `fo4-spatial-audio`. Related: [ST
 ```text
 fo4-spatial-audio/
 ├── AGENTS.md                       # Always-loaded agent hub (laws + Domains index)
+├── CMakeLists.txt                  # C++20 MSVC x64 /MT /W4 /WX build & CTest targets
 ├── README.md                       # Human entry point and status pointer
 ├── .gitignore                      # Ignores build outputs, IDE files, logs, .agents/memory
 ├── .agents/                        # Installed agent-tenets kit, config, and hooks
 ├── .claude/                        # Generated Claude Code settings (kit-owned)
 ├── .githooks/                      # Git hooks wired by agent-tenets
+├── src/
+│   ├── core/                       # Pure C++20 math, correlation, SVF, resampler, SPSC queue, submix graph
+│   ├── config/                     # Plain INI + MCM parser, ConfigWatcher, SessionLogger
+│   └── proxy/                      # x3daudio17_abi.h (Phase 2 adds XAudio2.7 wrappers, XAPOs, IAT hook)
+├── tests/                          # Zero-dependency C++20 unit test runner and Phase 1 suites
 └── docs/
     ├── STATUS.md                   # Current phase, milestone table, verified hardware baseline
     ├── agents/
@@ -27,25 +35,27 @@ fo4-spatial-audio/
     │   └── workflow-rules.md       # Coding, ABI, testing, and git rules linked from AGENTS.md
     ├── architecture/
     │   ├── README.md               # Spoke index
-    │   └── project-structure.md    # This document
+    │   ├── project-structure.md    # This document
+    │   ├── audio-dsp-and-graph.md  # Core math, DSP, lock-free queue, and submix graph
+    │   └── config-and-packaging.md # INI parser, hot-reload watcher, and logger
     └── superpowers/
-        ├── specs/                  # Approved design specs (historical once spokes exist)
-        └── plans/                  # Implementation plans
+        ├── specs/                  # Approved design specs
+        └── plans/                  # Cleared implementation plans
 ```
 
-## Planned Source Layout (Starting in Phase 1)
+## Source Ownership
 
-| Unit | Target Location | Notes |
+| Unit | Location | Notes |
 | --- | --- | --- |
-| Build configuration | Root CMake files | C++20, MSVC x64, static CRT (`/MT`) |
-| Core DSP / math / ring buffer | src/core (planned Phase 1) | Pure C++20, zero game dependencies, unit-tested offline |
-| XAudio2.7 COM wrapper & X3DAudio proxy | src/proxy (planned Phase 2) | `x3daudio1_7.dll` entrypoints, IAT hook, 2.7 ABI wrappers |
-| Spatial Audio render engine | src/spatial (planned Phase 2/3) | `ISpatialAudioClient` stream, FIFO, slip control, hot-swap |
-| Config, logging, hotkey, MCM hot-reload | src/config (planned Phase 1/3) | Plain INI parser, mtime watcher, session logger |
-| Unit tests & hardware harness | tests (planned Phase 1/2) | Offline unit suite + standalone live DTS:X / `XAudio2_7` harness |
+| Build configuration | [CMakeLists.txt](../../CMakeLists.txt) | C++20, MSVC x64, static CRT (`/MT`), `/W4 /WX` |
+| Core DSP / math / ring buffer / graph | `src/core/` | Pure C++20, zero game dependencies, unit-tested offline |
+| Config, hot-reload, session logging | `src/config/` | Plain INI + MCM typed keys, mtime watcher, logger |
+| XAudio2.7 COM wrapper & X3DAudio proxy | `src/proxy/` | `x3daudio17_abi.h` now; proxy DLL & wrappers in Phase 2 |
+| Spatial Audio render engine | src/spatial (planned Phase 2) | `ISpatialAudioClient` stream, hot-swap, hotkey |
+| Unit tests & hardware harness | `tests/` | Offline unit suite now; live hardware harness in Phase 3 |
 | Optional Fallout 4 MCM UI files | packaging/mcm (planned Phase 3) | Pure JSON + INI (`config.json`, `settings.ini`), zero `.esp` |
 
 ## Gotchas
 
 - Never create `CLAUDE.md` or `CLAUDE.local.md`; both suppress Claude Code's native `AGENTS.md` loading.
-- Update this file's `covers:` globs and tree once source, test, and packaging directories are created in Phase 1.
+- Update this file's `covers:` globs and tree as Phase 2 and Phase 3 directories are added.

@@ -5,5 +5,7 @@
 | Doc | What it covers |
 | --- | --- |
 | [project-structure.md](project-structure.md) | Repository layout, directory ownership, and where new files go |
+| [audio-dsp-and-graph.md](audio-dsp-and-graph.md) | Spatial math, correlation matcher, SVF filter, rational resampler, lock-free SPSC queue/FIFO, and control-thread submix graph |
+| [config-and-packaging.md](config-and-packaging.md) | Plain INI + MCM typed-key parser, mtime hot-reload watcher, and session logger |
 
-Subsystem spokes (`x3daudio-proxy.md`, `audio-dsp-and-graph.md`, `spatial-render-engine.md`, `config-and-packaging.md`) will be added here from the real code as Phases 1 to 3 ship. Until then, see the approved design spec at [2026-12-29-x3daudio-spatial-bridge-design.md](../superpowers/specs/2026-12-29-x3daudio-spatial-bridge-design.md) and current progress in [STATUS.md](../STATUS.md).
+Remaining spokes (`x3daudio-proxy.md`, `spatial-render-engine.md`) will be added from real code as Phase 2 ships. See also [STATUS.md](../STATUS.md) and [2026-12-29-x3daudio-spatial-bridge-design.md](../superpowers/specs/2026-12-29-x3daudio-spatial-bridge-design.md).

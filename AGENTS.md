@@ -17,7 +17,9 @@ Drop-in, F4SE-free x64 `x3daudio1_7.dll` proxy bridging `XAudio2_7` / `X3DAudio1
 | --- | --- |
 | Where are we right now? (current phase, milestones, hardware baseline) | [docs/STATUS.md](docs/STATUS.md) |
 | Where does a new file go? (repo layout) | [docs/architecture/project-structure.md](docs/architecture/project-structure.md) |
-| Approved architecture & requirements (before code spokes exist) | [docs/superpowers/specs/2026-12-29-x3daudio-spatial-bridge-design.md](docs/superpowers/specs/2026-12-29-x3daudio-spatial-bridge-design.md) |
+| Spatial math, correlation, SVF filter, resampler, SPSC queue, submix graph | [docs/architecture/audio-dsp-and-graph.md](docs/architecture/audio-dsp-and-graph.md) |
+| INI config, MCM keys, hot-reload watcher, session logger | [docs/architecture/config-and-packaging.md](docs/architecture/config-and-packaging.md) |
+| Approved architecture & requirements (Phases 2-3 before spokes exist) | [docs/superpowers/specs/2026-12-29-x3daudio-spatial-bridge-design.md](docs/superpowers/specs/2026-12-29-x3daudio-spatial-bridge-design.md) |
 
 ## 1. Core stack
 
