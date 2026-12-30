@@ -408,8 +408,41 @@ TEST_CASE(MasteringBedXapo_UnifiedMuteBypassAndSilentInput) {
     REQUIRE_EQ(outParam.BufferFlags, XAPO_BUFFER_SILENT_27);
     REQUIRE_NEAR(pkt->bed[0][0], 0.0f, 1e-6f);
 
+    // 4. Out-of-place Bypass mode: MUST copy inBuf -> outBuf if XAudio2 provides distinct pointers
+    staging.SetUnifiedMuteActive(false);
+    std::vector<float> inBuf(480 * 2, 0.42f);
+    std::vector<float> outBuf(480 * 2, 0.0f);
+    inParam = {inBuf.data(), XAPO_BUFFER_VALID_27, 480};
+    outParam = {outBuf.data(), XAPO_BUFFER_SILENT_27, 0};
+    bedXapo->Process(1, &inParam, 1, &outParam, TRUE);
+    REQUIRE_EQ(outParam.BufferFlags, XAPO_BUFFER_VALID_27);
+    REQUIRE_NEAR(outBuf[0], 0.42f, 1e-6f);
+    REQUIRE_NEAR(outBuf[959], 0.42f, 1e-6f);
+
     bedXapo->UnlockForProcess();
     bedXapo->Release();
+
+    // 5. Out-of-place SpatialTapXAPO passthrough: MUST copy inBuf -> outBuf when distinct
+    VoiceSnapshot unpromoted{};
+    unpromoted.voiceId = 5;
+    unpromoted.promoted = false;
+    Seqlock<VoiceSnapshot> lock5(unpromoted);
+    auto* tap = new SpatialTapXAPO(&staging, &lock5);
+    WAVEFORMATEX monoFmt = MakeFloatFmt(1, 48000);
+    XAPO_LOCKFORPROCESS_PARAMETERS_27 monoLp{&monoFmt, 480};
+    REQUIRE(SUCCEEDED(tap->LockForProcess(1, &monoLp, 1, &monoLp)));
+
+    std::vector<float> monoIn(480, 0.33f);
+    std::vector<float> monoOut(480, 0.0f);
+    inParam = {monoIn.data(), XAPO_BUFFER_VALID_27, 480};
+    outParam = {monoOut.data(), XAPO_BUFFER_SILENT_27, 0};
+    tap->Process(1, &inParam, 1, &outParam, TRUE);
+    REQUIRE_EQ(outParam.BufferFlags, XAPO_BUFFER_VALID_27);
+    REQUIRE_NEAR(monoOut[0], 0.33f, 1e-6f);
+    REQUIRE_NEAR(monoOut[479], 0.33f, 1e-6f);
+
+    tap->UnlockForProcess();
+    tap->Release();
 }
 
 namespace {
@@ -757,6 +790,8 @@ TEST_CASE(SpatialEngine_LiveEndToEndRenderStreamAndAddictolSwap) {
     REQUIRE(stats.maxDynamicObjects > 0u);
     REQUIRE_EQ(stats.staticBedChannels, 2u);
     REQUIRE(stats.renderPasses >= 3u);
+    REQUIRE(stats.staticBufOk >= 6u);
+    REQUIRE_EQ(stats.staticBufFail, 0ull);
     REQUIRE(xa2->IsSpatialActive());
 
     // Destroy & recreate MasteringVoice (Addictol Swap) -> engine pauses and cleanly restarts stream
@@ -781,4 +816,119 @@ TEST_CASE(SpatialEngine_LiveEndToEndRenderStreamAndAddictolSwap) {
     xa2->SetLifecycleSink(nullptr);
     engine.Stop();
     xa2->Release();
+}
+
+TEST_CASE(WrappedXAudio2_UnpromotedStereoSourceReaches8ChMasteringBed) {
+    ScopedComInit com;
+    WrappedIXAudio2* xa2 = CreateLiveWrappedXAudio2();
+
+    BridgeConfig cfg{};
+    cfg.mode = BridgeMode::Unified;
+    cfg.stereoBedMode = StereoBedMode::Stereo;
+    cfg.maxDynamicObjects = 128;
+
+    SpatialEngine engine(xa2, cfg);
+    xa2->SetLifecycleSink(&engine);
+    engine.Start();
+
+    // Mirror Fallout 4's exact MasteringVoice + AudioReverb Submix + 2-send stereo SourceVoice graph
+    IXAudio2MasteringVoice27* master = nullptr;
+    REQUIRE(SUCCEEDED(xa2->CreateMasteringVoice(&master, 8, 48000, 0, 0, nullptr)));
+
+    IUnknown* reverb = nullptr;
+    REQUIRE(SUCCEEDED(CoCreateInstance(
+        kClsidAudioReverb27Guid, nullptr, CLSCTX_INPROC_SERVER, IID_IUnknown,
+        reinterpret_cast<void**>(&reverb))));
+    IXAPO27* revXapo = nullptr;
+    if (SUCCEEDED(reverb->QueryInterface(kIidIXAPO_27, reinterpret_cast<void**>(&revXapo))) && revXapo != nullptr) {
+        revXapo->Initialize(nullptr, 0);
+        revXapo->Release();
+    }
+    XAUDIO2_EFFECT_DESCRIPTOR_27 revDesc{reverb, TRUE, 2u};
+    XAUDIO2_EFFECT_CHAIN_27 revChain{1u, &revDesc};
+
+    IXAudio2SubmixVoice27* submix = nullptr;
+    REQUIRE(SUCCEEDED(xa2->CreateSubmixVoice(&submix, 2, 48000, 0, 0xFFFFFFFFu, nullptr, &revChain)));
+    reverb->Release();
+
+    // Wait for SpatialEngine to activate
+    for (int i = 0; i < 60 && !engine.GetStats().streamActive; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    REQUIRE(engine.GetStats().streamActive);
+
+    XAUDIO2_SEND_DESCRIPTOR_27 sendDescs[2] = {
+        {kXAudio2SendUseFilter, master},
+        {kXAudio2SendUseFilter, submix},
+    };
+    XAUDIO2_VOICE_SENDS_27 sendList{2u, sendDescs};
+
+    WAVEFORMATEX srcFmt = MakeFloatFmt(2, 48000);
+    IXAudio2SourceVoice27* src = nullptr;
+    REQUIRE(SUCCEEDED(xa2->CreateSourceVoice(&src, &srcFmt, 0, 2.0f, nullptr, &sendList, nullptr)));
+
+    float subMat[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    REQUIRE(SUCCEEDED(src->SetOutputMatrix(submix, 2, 2, subMat, 0)));
+    // Row-major by destination channel (dstCh=8 rows x srcCh=2 cols): FL=L, FR=R, BL=L, BR=R
+    float dryMat[16] = {
+        1.0f, 0.0f,
+        0.0f, 1.0f,
+        0.0f, 0.0f,
+        0.0f, 0.0f,
+        1.0f, 0.0f,
+        0.0f, 1.0f,
+        0.0f, 0.0f,
+        0.0f, 0.0f,
+    };
+    REQUIRE(SUCCEEDED(src->SetOutputMatrix(master, 2, 8, dryMat, 0)));
+    REQUIRE(SUCCEEDED(src->SetVolume(0.9279f, 0)));
+    // Fallout 4 calls SetEffectChain(nullptr) on every SourceVoice AFTER SetOutputMatrix!
+    REQUIRE(SUCCEEDED(src->SetEffectChain(nullptr)));
+    // Also exercise 0 -> 1 -> 0 -> 0 game effect transitions (AudioVolumeMeter added, cleared, cleared again)
+    IUnknown* meter = nullptr;
+    REQUIRE(SUCCEEDED(CoCreateInstance(
+        kClsidAudioVolumeMeter27Guid, nullptr, CLSCTX_INPROC_SERVER, IID_IUnknown,
+        reinterpret_cast<void**>(&meter))));
+    XAUDIO2_EFFECT_DESCRIPTOR_27 mDesc{meter, TRUE, 2u};
+    XAUDIO2_EFFECT_CHAIN_27 mChain{1u, &mDesc};
+    REQUIRE(SUCCEEDED(src->SetEffectChain(&mChain)));
+    meter->Release();
+    REQUIRE(SUCCEEDED(src->SetEffectChain(nullptr)));
+    REQUIRE(SUCCEEDED(src->SetEffectChain(nullptr)));
+    REQUIRE(SUCCEEDED(src->SetVolume(0.5578f, 0)));
+
+    // Submit 200 ms of 440 Hz stereo sine wave at 0.5 amplitude
+    constexpr uint32_t kFrames = 9600;
+    std::vector<float> pcm(kFrames * 2);
+    for (uint32_t i = 0; i < kFrames; ++i) {
+        const float s = 0.5f * std::sinf(2.0f * 3.14159265f * 440.0f * static_cast<float>(i) / 48000.0f);
+        pcm[i * 2] = s;
+        pcm[i * 2 + 1] = s;
+    }
+    XAUDIO2_BUFFER_27 buf{};
+    buf.AudioBytes = static_cast<UINT32>(pcm.size() * sizeof(float));
+    buf.pAudioData = reinterpret_cast<const BYTE*>(pcm.data());
+    REQUIRE(SUCCEEDED(src->SubmitSourceBuffer(&buf)));
+    REQUIRE(SUCCEEDED(src->Start(0, 0)));
+
+    SpatialEngineStats endStats{};
+    for (int i = 0; i < 40; ++i) {
+        endStats = engine.GetStats();
+        if (endStats.maxBedPeakMilli >= 100u && endStats.staticBufOk >= 16u) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    src->DestroyVoice();
+    submix->DestroyVoice();
+    master->DestroyVoice();
+    xa2->SetLifecycleSink(nullptr);
+    engine.Stop();
+    xa2->Release();
+
+    REQUIRE_EQ(endStats.staticBedChannels, 8u);
+    REQUIRE(endStats.maxBedPeakMilli >= 100u);
+    REQUIRE(endStats.staticBufOk >= 16u);
+    REQUIRE_EQ(endStats.staticBufFail, 0ull);
 }

@@ -10,6 +10,7 @@
 #include <spatialaudioclient.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <unordered_map>
 #include <vector>
@@ -210,6 +211,10 @@ SpatialEngineStats SpatialEngine::GetStats() const noexcept {
         activeStaticBedCount_.load(std::memory_order_acquire),
         renderPasses_.load(std::memory_order_acquire),
         userBypassed_.load(std::memory_order_acquire),
+        staticBufOk_.load(std::memory_order_acquire),
+        staticBufFail_.load(std::memory_order_acquire),
+        maxBedPeakMilli_.load(std::memory_order_relaxed),
+        maxDynPeakMilli_.load(std::memory_order_relaxed),
     };
 }
 
@@ -233,8 +238,12 @@ void SpatialEngine::PollHotkeyAndConfig(
             outBypassToggled = true;
             GlobalLogger().Log(
                 LogLevel::Info,
-                "Hotkey A/B toggle: %s",
-                nowBypassed ? "Bypass (Vanilla XAudio2)" : "Spatial Audio Active");
+                "Hotkey A/B toggle: %s (passes=%llu, dropped=%llu, bedPeakMilli=%u, dynPeakMilli=%u)",
+                nowBypassed ? "Bypass (Vanilla XAudio2)" : "Spatial Audio Active",
+                static_cast<unsigned long long>(renderPasses_.load(std::memory_order_relaxed)),
+                static_cast<unsigned long long>((owner_ && owner_->RingBuffer()) ? owner_->RingBuffer()->DroppedCount() : 0u),
+                maxBedPeakMilli_.load(std::memory_order_relaxed),
+                maxDynPeakMilli_.load(std::memory_order_relaxed));
         }
         prevHotkeyDown_ = comboDown;
     }
@@ -325,7 +334,7 @@ void SpatialEngine::RenderThreadMain() {
             }
 
             HANDLE waitHandles[3] = {hStopEvent_, hRebuildEvent_, hMasteringChangeEvent_};
-            WaitForMultipleObjects(3, waitHandles, FALSE, 100u);
+            WaitForMultipleObjects(3, waitHandles, FALSE, 20u);
             continue;
         }
 
@@ -425,26 +434,9 @@ void SpatialEngine::RenderThreadMain() {
             continue;
         }
 
-        // Activate static bed objects ONCE per stream lifetime (never call SetEndOfStream while live)
-        std::vector<ISpatialAudioObject*> staticObjs;
-        staticObjs.reserve(bedCount);
-        bool staticOk = true;
-        for (uint32_t i = 0; i < bedCount; ++i) {
-            ISpatialAudioObject* obj = nullptr;
-            if (SUCCEEDED(stream->ActivateSpatialAudioObject(
-                    static_cast<AudioObjectType>(bedTypes[i]), &obj)) && obj != nullptr) {
-                staticObjs.push_back(obj);
-            } else {
-                staticOk = false;
-                break;
-            }
-        }
-
-        if (!staticOk || FAILED(stream->Start())) {
-            for (auto* obj : staticObjs) {
-                obj->Release();
-            }
-            staticObjs.clear();
+        // Start stream FIRST; activate static bed objects INSIDE BeginUpdatingAudioObjects
+        // (per Microsoft ISpatialAudioObjectRenderStream contract!)
+        if (FAILED(stream->Start())) {
             SafeRelease(stream);
             streamNotify->Release();
             SafeRelease(spatialClient);
@@ -456,6 +448,8 @@ void SpatialEngine::RenderThreadMain() {
             continue;
         }
 
+        std::vector<ISpatialAudioObject*> staticObjs(bedCount, nullptr);
+
         uint32_t currentBudget = requestedMaxDyn;
         fifo.Reset();
         owner_->ApplyConfig(config_);
@@ -464,14 +458,14 @@ void SpatialEngine::RenderThreadMain() {
 
         streamActive_.store(true, std::memory_order_release);
         activeMaxDynamic_.store(currentBudget, std::memory_order_release);
-        activeStaticBedCount_.store(static_cast<uint32_t>(staticObjs.size()), std::memory_order_release);
+        activeStaticBedCount_.store(bedCount, std::memory_order_release);
 
         GlobalLogger().Log(
             LogLevel::Info,
             "Spatial %s Mode active: maxDynamic=%u, staticBedChannels=%u (mask=0x%08X), rate=%u Hz",
             config_.mode == BridgeMode::Unified ? "Unified" : "Split",
             currentBudget,
-            static_cast<unsigned>(staticObjs.size()),
+            bedCount,
             static_cast<unsigned>(staticMask),
             preferredFmt.nSamplesPerSec);
 
@@ -553,15 +547,43 @@ void SpatialEngine::RenderThreadMain() {
 
             const uint32_t pulledFrames = pulledBlock->frameCount;
 
-            // 1. Write static bed channels (activated once, never SetEndOfStream)
+            // 1. Activate (once) and write static bed channels inside Begin/EndUpdatingAudioObjects
             for (uint32_t ch = 0; ch < staticObjs.size(); ++ch) {
+                if (staticObjs[ch] != nullptr) {
+                    BOOL isActive = FALSE;
+                    if (FAILED(staticObjs[ch]->IsActive(&isActive)) || !isActive) {
+                        staticObjs[ch]->Release();
+                        staticObjs[ch] = nullptr;
+                    }
+                }
+                if (staticObjs[ch] == nullptr) {
+                    ISpatialAudioObject* obj = nullptr;
+                    const HRESULT actHr = stream->ActivateSpatialAudioObject(
+                        static_cast<AudioObjectType>(bedTypes[ch]), &obj);
+                    if (SUCCEEDED(actHr) && obj != nullptr) {
+                        staticObjs[ch] = obj;
+                    } else {
+                        staticBufFail_.fetch_add(1u, std::memory_order_relaxed);
+                        continue;
+                    }
+                }
                 BYTE* buf = nullptr;
                 UINT32 bufBytes = 0u;
                 if (SUCCEEDED(staticObjs[ch]->GetBuffer(&buf, &bufBytes)) && buf != nullptr) {
+                    staticBufOk_.fetch_add(1u, std::memory_order_relaxed);
                     const uint32_t maxSamples = bufBytes / sizeof(float);
                     const uint32_t copyN = std::min(pulledFrames, maxSamples);
                     if (ch < pulledBlock->bedChannels && copyN > 0u) {
                         std::memcpy(buf, pulledBlock->bed[ch], static_cast<size_t>(copyN) * sizeof(float));
+                        float pk = 0.0f;
+                        for (uint32_t i = 0; i < copyN; ++i) {
+                            const float a = std::fabs(pulledBlock->bed[ch][i]);
+                            if (a > pk) pk = a;
+                        }
+                        const uint32_t m = static_cast<uint32_t>(std::min(pk, 100.0f) * 1000.0f);
+                        if (m > maxBedPeakMilli_.load(std::memory_order_relaxed)) {
+                            maxBedPeakMilli_.store(m, std::memory_order_relaxed);
+                        }
                     } else if (copyN > 0u) {
                         std::memset(buf, 0, static_cast<size_t>(copyN) * sizeof(float));
                     }
@@ -571,6 +593,8 @@ void SpatialEngine::RenderThreadMain() {
                             0,
                             static_cast<size_t>(maxSamples - copyN) * sizeof(float));
                     }
+                } else {
+                    staticBufFail_.fetch_add(1u, std::memory_order_relaxed);
                 }
             }
 
@@ -631,10 +655,20 @@ void SpatialEngine::RenderThreadMain() {
                 BYTE* buf = nullptr;
                 UINT32 bufBytes = 0u;
                 if (SUCCEEDED(obj->GetBuffer(&buf, &bufBytes)) && buf != nullptr) {
+                    dynBufOk_.fetch_add(1u, std::memory_order_relaxed);
                     const uint32_t maxSamples = bufBytes / sizeof(float);
                     const uint32_t copyN = std::min(pulledFrames, maxSamples);
                     if (copyN > 0u) {
                         std::memcpy(buf, vb.samples, static_cast<size_t>(copyN) * sizeof(float));
+                        float pk = 0.0f;
+                        for (uint32_t i = 0; i < copyN; ++i) {
+                            const float a = std::fabs(vb.samples[i]);
+                            if (a > pk) pk = a;
+                        }
+                        const uint32_t m = static_cast<uint32_t>(std::min(pk, 100.0f) * 1000.0f);
+                        if (m > maxDynPeakMilli_.load(std::memory_order_relaxed)) {
+                            maxDynPeakMilli_.store(m, std::memory_order_relaxed);
+                        }
                     }
                     if (maxSamples > copyN) {
                         std::memset(
@@ -642,6 +676,8 @@ void SpatialEngine::RenderThreadMain() {
                             0,
                             static_cast<size_t>(maxSamples - copyN) * sizeof(float));
                     }
+                } else {
+                    dynBufFail_.fetch_add(1u, std::memory_order_relaxed);
                 }
             }
 

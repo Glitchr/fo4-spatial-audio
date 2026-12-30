@@ -33,7 +33,8 @@ public:
         uint32_t channels,
         uint32_t sampleRate,
         uint32_t channelMask,
-        MasteringBedXAPO* bedXapo) noexcept;
+        MasteringBedXAPO* bedXapo,
+        bool hasGameEffects = false) noexcept;
 
     IXAudio2MasteringVoice27* RealVoice() const noexcept { return realVoice_; }
     uint64_t VoiceId() const noexcept { return voiceId_; }
@@ -79,6 +80,7 @@ private:
     uint32_t sampleRate_ = 48000;
     uint32_t channelMask_ = 0x3u;
     MasteringBedXAPO* bedXapo_ = nullptr;
+    bool hasGameEffects_ = false;
 };
 
 class WrappedSubmixVoice final : public IXAudio2SubmixVoice27 {
@@ -136,7 +138,10 @@ public:
         uint64_t voiceId,
         uint32_t inputChannels,
         Seqlock<VoiceSnapshot>* snapshotLock,
-        SpatialTapXAPO* tapXapo) noexcept;
+        SpatialTapXAPO* tapXapo,
+        bool hasGameEffects = false,
+        bool hasExplicitSends = false,
+        std::vector<SendDescriptor> initialSends = {}) noexcept;
 
     IXAudio2SourceVoice27* RealVoice() const noexcept { return realVoice_; }
     uint64_t VoiceId() const noexcept { return voiceId_; }
@@ -194,6 +199,9 @@ private:
     uint32_t inputChannels_ = 1;
     Seqlock<VoiceSnapshot>* snapshotLock_ = nullptr; // owned by WrappedSourceVoice
     SpatialTapXAPO* tapXapo_ = nullptr;
+    bool hasGameEffects_ = false;
+    bool hasExplicitSends_ = false;
+    std::vector<SendDescriptor> cachedSends_; // guarded by owner_->RegistryMutex()
     Sticky3DBinding stickyBinding_{};
     std::unordered_map<uint64_t, CachedSendMatrix> cachedMatrices_; // guarded by owner_->RegistryMutex()
 };

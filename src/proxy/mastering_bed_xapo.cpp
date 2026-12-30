@@ -40,7 +40,18 @@ void STDMETHODCALLTYPE MasteringBedXAPO::Process(
     outParam.ValidFrameCount = inParam.ValidFrameCount;
 
     if (!IsEnabled || staging_ == nullptr || !staging_->IsUnifiedMuteActive()) {
-        // Bypass or Split Mode: leave XAudio2 output untouched
+        // Bypass or Split Mode: preserve XAudio2 output (including out-of-place copy if distinct buffers)
+        if (inParam.pBuffer != outParam.pBuffer &&
+            inParam.BufferFlags == XAPO_BUFFER_VALID_27 &&
+            inParam.pBuffer != nullptr &&
+            outParam.pBuffer != nullptr &&
+            inParam.ValidFrameCount > 0u) {
+            std::memcpy(
+                outParam.pBuffer,
+                inParam.pBuffer,
+                static_cast<size_t>(inParam.ValidFrameCount) *
+                    static_cast<size_t>(LockedChannels()) * sizeof(float));
+        }
         outParam.BufferFlags = inParam.BufferFlags;
         return;
     }

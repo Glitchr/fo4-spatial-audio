@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace fo4_spatial {
 
@@ -52,9 +53,21 @@ void STDMETHODCALLTYPE SpatialTapXAPO::Process(
     const XAPO_PROCESS_BUFFER_PARAMETERS_27& inParam = pInputProcessParameters[0];
     XAPO_PROCESS_BUFFER_PARAMETERS_27& outParam = pOutputProcessParameters[0];
 
-    // Always leave XAudio2's buffer bit-identical for downstream reverb sends
+    // Always preserve XAudio2's buffer bit-identical for downstream reverb sends and 2D passthrough.
+    // Handle out-of-place buffers safely if XAudio2_7 supplies distinct input/output pointers.
     outParam.BufferFlags = inParam.BufferFlags;
     outParam.ValidFrameCount = inParam.ValidFrameCount;
+    if (inParam.pBuffer != outParam.pBuffer &&
+        inParam.BufferFlags == XAPO_BUFFER_VALID_27 &&
+        inParam.pBuffer != nullptr &&
+        outParam.pBuffer != nullptr &&
+        inParam.ValidFrameCount > 0u) {
+        std::memcpy(
+            outParam.pBuffer,
+            inParam.pBuffer,
+            static_cast<size_t>(inParam.ValidFrameCount) *
+                static_cast<size_t>(LockedChannels()) * sizeof(float));
+    }
 
     if (!IsEnabled ||
         inParam.BufferFlags == XAPO_BUFFER_SILENT_27 ||

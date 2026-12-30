@@ -17,14 +17,16 @@ WrappedMasteringVoice::WrappedMasteringVoice(
     uint32_t channels,
     uint32_t sampleRate,
     uint32_t channelMask,
-    MasteringBedXAPO* bedXapo) noexcept
+    MasteringBedXAPO* bedXapo,
+    bool hasGameEffects) noexcept
     : owner_(owner),
       realVoice_(realVoice),
       voiceId_(voiceId),
       channels_(channels),
       sampleRate_(sampleRate),
       channelMask_(channelMask),
-      bedXapo_(bedXapo) {}
+      bedXapo_(bedXapo),
+      hasGameEffects_(hasGameEffects) {}
 
 void STDMETHODCALLTYPE WrappedMasteringVoice::GetVoiceDetails(XAUDIO2_VOICE_DETAILS_27* pVoiceDetails) {
     realVoice_->GetVoiceDetails(pVoiceDetails);
@@ -35,12 +37,20 @@ HRESULT STDMETHODCALLTYPE WrappedMasteringVoice::SetOutputVoices(const XAUDIO2_V
 }
 
 HRESULT STDMETHODCALLTYPE WrappedMasteringVoice::SetEffectChain(const XAUDIO2_EFFECT_CHAIN_27* pEffectChain) {
+    const bool newHasGameEffects =
+        (pEffectChain != nullptr && pEffectChain->EffectCount > 0u && pEffectChain->pEffectDescriptors != nullptr);
+    if (bedXapo_ != nullptr && !newHasGameEffects && !hasGameEffects_) {
+        return S_OK;
+    }
     const uint32_t fallbackCh = (channels_ > 0u) ? channels_ : 2u;
     std::vector<XAUDIO2_EFFECT_DESCRIPTOR_27> descs =
         WrappedIXAudio2::BuildAppendedEffectDescriptors(pEffectChain, bedXapo_, fallbackCh);
     XAUDIO2_EFFECT_CHAIN_27 chain{static_cast<UINT32>(descs.size()), descs.empty() ? nullptr : descs.data()};
 
     const HRESULT hr = realVoice_->SetEffectChain(&chain);
+    if (SUCCEEDED(hr)) {
+        hasGameEffects_ = newHasGameEffects;
+    }
     if (SUCCEEDED(hr) && owner_ != nullptr) {
         std::lock_guard<std::mutex> lock(owner_->RegistryMutex());
         std::vector<PromotionTransition> transitions;
@@ -358,13 +368,19 @@ WrappedSourceVoice::WrappedSourceVoice(
     uint64_t voiceId,
     uint32_t inputChannels,
     Seqlock<VoiceSnapshot>* snapshotLock,
-    SpatialTapXAPO* tapXapo) noexcept
+    SpatialTapXAPO* tapXapo,
+    bool hasGameEffects,
+    bool hasExplicitSends,
+    std::vector<SendDescriptor> initialSends) noexcept
     : owner_(owner),
       realVoice_(realVoice),
       voiceId_(voiceId),
       inputChannels_(inputChannels),
       snapshotLock_(snapshotLock),
-      tapXapo_(tapXapo) {}
+      tapXapo_(tapXapo),
+      hasGameEffects_(hasGameEffects),
+      hasExplicitSends_(hasExplicitSends),
+      cachedSends_(std::move(initialSends)) {}
 
 void WrappedSourceVoice::ApplyMatrixActionLocked(uint64_t dryDestVoiceId, PromotionAction action) noexcept {
     if (realVoice_ == nullptr || owner_ == nullptr) {
@@ -404,6 +420,8 @@ HRESULT STDMETHODCALLTYPE WrappedSourceVoice::SetOutputVoices(const XAUDIO2_VOIC
     const HRESULT hr = realVoice_->SetOutputVoices(forwardPtr);
     if (SUCCEEDED(hr) && owner_ != nullptr) {
         std::lock_guard<std::mutex> lock(owner_->RegistryMutex());
+        hasExplicitSends_ = (pSendList != nullptr);
+        cachedSends_ = graphSends;
         // Clear stale sticky binding if dryDestKey is no longer in the new send list
         if (stickyBinding_.bound) {
             bool keep = false;
@@ -432,11 +450,82 @@ HRESULT STDMETHODCALLTYPE WrappedSourceVoice::SetEffectChain(const XAUDIO2_EFFEC
     if (tapXapo_ == nullptr) {
         return realVoice_->SetEffectChain(pEffectChain);
     }
+    const bool newHasGameEffects =
+        (pEffectChain != nullptr && pEffectChain->EffectCount > 0u && pEffectChain->pEffectDescriptors != nullptr);
+    // XAudio2_7.dll bug: calling SetEffectChain with a 1-effect chain on a SourceVoice
+    // that already has a 1-effect chain (e.g., Fallout 4 calling SetEffectChain(nullptr)
+    // right after CreateSourceVoice) silently zeroes the voice's output mixer even though
+    // the XAPO still runs. Skip redundant 0->0 game-effect transitions as an exact no-op.
+    if (!newHasGameEffects && !hasGameEffects_) {
+        return S_OK;
+    }
     const uint32_t fallbackCh = (inputChannels_ > 0u) ? inputChannels_ : 1u;
     std::vector<XAUDIO2_EFFECT_DESCRIPTOR_27> descs =
         WrappedIXAudio2::BuildAppendedEffectDescriptors(pEffectChain, tapXapo_, fallbackCh);
     XAUDIO2_EFFECT_CHAIN_27 chain{static_cast<UINT32>(descs.size()), descs.empty() ? nullptr : descs.data()};
-    return realVoice_->SetEffectChain(&chain);
+    const HRESULT hr = realVoice_->SetEffectChain(&chain);
+    if (SUCCEEDED(hr)) {
+        hasGameEffects_ = newHasGameEffects;
+        // XAudio2_7.dll resets a SourceVoice's send mixer state whenever SetEffectChain
+        // installs a non-empty chain. Re-apply cached sends & output matrices cleanly.
+        if (owner_ != nullptr) {
+            bool reapplySends = false;
+            std::vector<XAUDIO2_SEND_DESCRIPTOR_27> realSends;
+            struct PendingMat {
+                IXAudio2Voice27* realDest = nullptr;
+                uint32_t srcCh = 0;
+                uint32_t dstCh = 0;
+                std::vector<float> coeffs;
+            };
+            std::vector<PendingMat> mats;
+
+            {
+                std::lock_guard<std::mutex> lock(owner_->RegistryMutex());
+                reapplySends = hasExplicitSends_;
+                if (reapplySends) {
+                    realSends.reserve(cachedSends_.size());
+                    for (const auto& s : cachedSends_) {
+                        IXAudio2Voice27* rd = owner_->FindRealVoiceByIdLocked(s.destVoiceId);
+                        if (rd != nullptr) {
+                            realSends.push_back(XAUDIO2_SEND_DESCRIPTOR_27{
+                                s.useFilter ? kXAudio2SendUseFilter : 0u, rd});
+                        }
+                    }
+                }
+                const VoiceSnapshot snap = (snapshotLock_ != nullptr) ? snapshotLock_->Load() : VoiceSnapshot{};
+                for (const auto& kv : cachedMatrices_) {
+                    IXAudio2Voice27* rd = owner_->FindRealVoiceByIdLocked(kv.first);
+                    if (rd == nullptr || kv.second.coeffs.empty()) {
+                        continue;
+                    }
+                    PendingMat pm{};
+                    pm.realDest = rd;
+                    pm.srcCh = kv.second.srcCh;
+                    pm.dstCh = kv.second.dstCh;
+                    if (snap.promoted && stickyBinding_.bound && kv.first == stickyBinding_.dryDestKey) {
+                        pm.coeffs.assign(kv.second.coeffs.size(), 0.0f);
+                        BuildLfePreservingZeroMatrix(
+                            kv.second.coeffs.data(), pm.coeffs.data(), pm.srcCh, pm.dstCh, kv.second.lfeIdx);
+                    } else {
+                        pm.coeffs = kv.second.coeffs;
+                    }
+                    mats.push_back(std::move(pm));
+                }
+            }
+
+            if (reapplySends) {
+                XAUDIO2_VOICE_SENDS_27 sendList{
+                    static_cast<UINT32>(realSends.size()),
+                    realSends.empty() ? nullptr : realSends.data()};
+                realVoice_->SetOutputVoices(&sendList);
+            }
+            for (const auto& pm : mats) {
+                realVoice_->SetOutputMatrix(
+                    pm.realDest, pm.srcCh, pm.dstCh, pm.coeffs.data(), kXAudio2CommitNow27);
+            }
+        }
+    }
+    return hr;
 }
 
 HRESULT STDMETHODCALLTYPE WrappedSourceVoice::EnableEffect(UINT32 EffectIndex, UINT32 OperationSet) {

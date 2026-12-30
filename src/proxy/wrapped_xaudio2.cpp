@@ -1,6 +1,9 @@
 #include "proxy/wrapped_xaudio2.h"
 #include "proxy/xapo_base.h"
 #include "proxy/x3daudio17_abi.h"
+#include "config/logger.h"
+
+#include <bit>
 
 namespace fo4_spatial {
 
@@ -354,7 +357,11 @@ HRESULT STDMETHODCALLTYPE WrappedIXAudio2::CreateSourceVoice(
     }
 
     const uint64_t voiceId = nextVoiceId_.fetch_add(1u, std::memory_order_relaxed);
-    auto* wrapped = new WrappedSourceVoice(this, realVoice, voiceId, inputCh, snapLock, tapXapo);
+    const bool initialHasGameFx =
+        (pEffectChain != nullptr && pEffectChain->EffectCount > 0u && pEffectChain->pEffectDescriptors != nullptr);
+    auto* wrapped = new WrappedSourceVoice(
+        this, realVoice, voiceId, inputCh, snapLock, tapXapo,
+        initialHasGameFx, (pSendList != nullptr), graphSends);
 
     {
         std::lock_guard<std::mutex> lock(voiceRegistryMutex_);
@@ -441,12 +448,15 @@ HRESULT STDMETHODCALLTYPE WrappedIXAudio2::CreateMasteringVoice(
 
     uint32_t devChannels = 2u;
     uint32_t devMask = 0u;
+    char devNameUtf8[128] = "unknown";
     XAUDIO2_DEVICE_DETAILS_27 devDetails{};
     if (SUCCEEDED(realXAudio2_->GetDeviceDetails(DeviceIndex, &devDetails))) {
         if (devDetails.OutputFormat.Format.nChannels > 0u) {
             devChannels = devDetails.OutputFormat.Format.nChannels;
         }
         devMask = devDetails.OutputFormat.dwChannelMask;
+        WideCharToMultiByte(
+            CP_UTF8, 0, devDetails.DisplayName, -1, devNameUtf8, sizeof(devNameUtf8) - 1, nullptr, nullptr);
     }
 
     const uint32_t initialOutCh = (InputChannels > 0u) ? InputChannels : devChannels;
@@ -486,11 +496,26 @@ HRESULT STDMETHODCALLTYPE WrappedIXAudio2::CreateMasteringVoice(
     realMaster->GetVoiceDetails(&vd);
     const uint32_t finalCh = (vd.InputChannels > 0u) ? vd.InputChannels : initialOutCh;
     const uint32_t finalRate = (vd.InputSampleRate > 0u) ? vd.InputSampleRate : 48000u;
-    const uint32_t finalMask = (devMask != 0u) ? devMask : DefaultMaskForChannels(finalCh);
+    const uint32_t finalMask =
+        (devMask != 0u && static_cast<uint32_t>(std::popcount(devMask)) == finalCh)
+            ? devMask
+            : DefaultMaskForChannels(finalCh);
+
+    GlobalLogger().Log(
+        LogLevel::Info,
+        "CreateMasteringVoice(dev=%u '%s', ch=%u, rate=%u, mask=0x%08X, bedXapo=%s)",
+        DeviceIndex,
+        devNameUtf8,
+        finalCh,
+        finalRate,
+        finalMask,
+        (bedXapo != nullptr) ? "ok" : "null");
 
     const uint64_t voiceId = nextVoiceId_.fetch_add(1u, std::memory_order_relaxed);
+    const bool initialHasGameFx =
+        (pEffectChain != nullptr && pEffectChain->EffectCount > 0u && pEffectChain->pEffectDescriptors != nullptr);
     auto* wrapped = new WrappedMasteringVoice(
-        this, realMaster, voiceId, finalCh, finalRate, finalMask, bedXapo);
+        this, realMaster, voiceId, finalCh, finalRate, finalMask, bedXapo, initialHasGameFx);
 
     ISpatialLifecycleSink* sink = nullptr;
     {

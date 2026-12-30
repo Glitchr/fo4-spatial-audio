@@ -22,6 +22,10 @@ struct SpatialEngineStats {
     uint32_t staticBedChannels = 0;
     uint64_t renderPasses = 0;
     bool userBypassed = false;
+    uint64_t staticBufOk = 0;
+    uint64_t staticBufFail = 0;
+    uint32_t maxBedPeakMilli = 0;
+    uint32_t maxDynPeakMilli = 0;
 };
 
 // Dedicated Spatial Audio render engine running on its own COINIT_MULTITHREADED
@@ -81,6 +85,12 @@ private:
     std::atomic<uint32_t> activeMaxDynamic_{0};
     std::atomic<uint32_t> activeStaticBedCount_{0};
     std::atomic<uint64_t> renderPasses_{0};
+    std::atomic<uint64_t> staticBufOk_{0};
+    std::atomic<uint64_t> staticBufFail_{0};
+    std::atomic<uint64_t> dynBufOk_{0};
+    std::atomic<uint64_t> dynBufFail_{0};
+    std::atomic<uint32_t> maxBedPeakMilli_{0};
+    std::atomic<uint32_t> maxDynPeakMilli_{0};
 
     HANDLE hStopEvent_ = nullptr;
     HANDLE hRebuildEvent_ = nullptr;
