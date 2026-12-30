@@ -56,6 +56,7 @@ target_link_libraries(spatial_core
 add_library(x3daudio1_7 SHARED
     src/proxy/x3daudio_proxy.cpp
     src/proxy/x3daudio1_7.def
+    src/proxy/version.rc
 )
 set_target_properties(x3daudio1_7 PROPERTIES
     PREFIX ""

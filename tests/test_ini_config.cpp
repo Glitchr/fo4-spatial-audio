@@ -264,3 +264,35 @@ TEST_CASE(IniConfig_CommittedMcmDefaultSettingsIniMatchesExactDefaults) {
     REQUIRE(cfg.bypassEffectSubmixes == expected.bypassEffectSubmixes);
     REQUIRE(cfg.logLevel == expected.logLevel);
 }
+
+TEST_CASE(IniConfig_CommittedRootTemplateIniMatchesExactDefaults) {
+    fs::path rootTemplate = fs::path(FO4_SOURCE_DIR) / "packaging" / "x3daudio1_7_spatial.ini";
+    REQUIRE(fs::exists(rootTemplate));
+
+    // Overlay onto non-default sentinel config to prove every documented root key parses cleanly
+    BridgeConfig cfg{};
+    cfg.enabled = false;
+    cfg.mode = BridgeMode::Split;
+    cfg.stereoBedMode = StereoBedMode::Speakers;
+    cfg.maxDynamicObjects = 16;
+    cfg.distanceScale = 1.5f;
+    cfg.stereoEmitterMode = StereoEmitterMode::Bed;
+    cfg.bypassEffectSubmixes = true;
+    cfg.toggleHotkey = 0x70;
+    cfg.toggleHotkeyShift = false;
+    cfg.logLevel = LogLevel::Off;
+
+    REQUIRE(OverlayIniFile(rootTemplate.wstring(), cfg));
+
+    BridgeConfig expected{};
+    REQUIRE(cfg.enabled == expected.enabled);
+    REQUIRE(cfg.mode == expected.mode);
+    REQUIRE(cfg.stereoBedMode == expected.stereoBedMode);
+    REQUIRE_EQ(cfg.maxDynamicObjects, expected.maxDynamicObjects);
+    REQUIRE_NEAR(cfg.distanceScale, expected.distanceScale, 1e-6f);
+    REQUIRE(cfg.stereoEmitterMode == expected.stereoEmitterMode);
+    REQUIRE(cfg.bypassEffectSubmixes == expected.bypassEffectSubmixes);
+    REQUIRE_EQ(cfg.toggleHotkey, expected.toggleHotkey);
+    REQUIRE(cfg.toggleHotkeyShift == expected.toggleHotkeyShift);
+    REQUIRE(cfg.logLevel == expected.logLevel);
+}

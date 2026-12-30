@@ -2,7 +2,7 @@
 
 > Single source of truth for where `fo4-spatial-audio` is right now. Update this file at the end of every phase or milestone so any new session can resume without re-discovering state.
 
-**Current Phase:** Live Fallout 4 in-game verification passing (Phases 1–3 complete; `55/55` unit tests + live `hw_harness.exe` + live Fallout 4 `1.10.163.0` + Addictol 1.9.0 + JSRS + LOST Audio Tweaks verified with `dropped=0`, `bedPeakMilli=345`, `dynPeakMilli=471`, and clean `Shift+F11` A/B toggle)
+**Current Phase:** v1.0.0 release-packaged and live-verified (Phases 1–3 + release packaging complete: `LICENSE`, user-facing `README.md`, commented root INI template, `VS_VERSION_INFO` `1.0.0.0` resource, `package_release.ps1`; live Fallout 4 `1.10.163.0` + Addictol 1.9.0 + JSRS + LOST Audio Tweaks verified across `82,052` passes with `dropped=0`)
 **Last Updated:** 2026-12-30
 
 ## Milestones

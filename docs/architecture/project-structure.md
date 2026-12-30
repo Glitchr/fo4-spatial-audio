@@ -17,7 +17,8 @@ Repository layout and file placement rules for `fo4-spatial-audio`. Related: [ST
 fo4-spatial-audio/
 ├── AGENTS.md                       # Always-loaded agent hub (laws + Domains index)
 ├── CMakeLists.txt                  # C++20 MSVC x64 /MT /W4 /WX build (spatial_core, x3daudio1_7, unit_tests, hw_harness)
-├── README.md                       # Human entry point and status pointer
+├── LICENSE                         # MIT license
+├── README.md                       # User-facing install/config/troubleshooting guide + agent hub pointer
 ├── .gitignore                      # Ignores build outputs, IDE files, logs, .agents/memory
 ├── .agents/                        # Installed agent-tenets kit, config, and hooks
 ├── .claude/                        # Generated Claude Code settings (kit-owned)
@@ -29,6 +30,8 @@ fo4-spatial-audio/
 │   └── spatial/                    # ISpatialAudioClient render engine & IMMNotificationClient device monitor
 ├── tests/                          # Zero-dependency C++20 unit suite + standalone live hw_harness.cpp
 ├── packaging/
+│   ├── x3daudio1_7_spatial.ini     # Commented default root INI template shipped with main release ZIP
+│   ├── package_release.ps1         # Release archiver producing main ZIP, MCM ZIP, and SHA256SUMS.txt
 │   └── mcm/                        # Optional zero-ESP Fallout 4 MCM addon (config.json + settings.ini)
 └── docs/
     ├── STATUS.md                   # Current phase, milestone table, verified hardware baseline

@@ -21,7 +21,7 @@ Drop-in `x3daudio1_7.dll` proxy exporting `X3DAudioInitialize` (`void`) and `X3D
 | [src/proxy/wrapped_voices.h](../../src/proxy/wrapped_voices.h), [wrapped_voices.cpp](../../src/proxy/wrapped_voices.cpp) | `WrappedMasteringVoice`, `WrappedSubmixVoice`, `WrappedSourceVoice` with pointer unwrapping, `nullptr` single-send resolution, `GetOutputMatrix` cache, appended `SetEffectChain`, and 3-step deadlock-free `DestroyVoice` |
 | [src/proxy/wrapped_xaudio2.h](../../src/proxy/wrapped_xaudio2.h), [wrapped_xaudio2.cpp](../../src/proxy/wrapped_xaudio2.cpp) | `WrappedIXAudio2` delegator, `EngineQuantumCallback`, voice registry, `SetSpatialActive` / `SetDynamicBudget` control-plane matrix restore/re-zero, and `ISpatialLifecycleSink` coordination for Addictol `Swap` |
 | [src/proxy/iat_hook.h](../../src/proxy/iat_hook.h), [iat_hook.cpp](../../src/proxy/iat_hook.cpp) | Pure in-memory PE IAT patcher for `CoCreateInstance` (`ole32.dll` and `api-ms-win-core-com-l1-1-0.dll`) |
-| [src/proxy/x3daudio_proxy.cpp](../../src/proxy/x3daudio_proxy.cpp), [x3daudio1_7.def](../../src/proxy/x3daudio1_7.def) | Loader-lock-safe `DllMain`, lazy `System32\X3DAudio1_7.dll` init, `HookedCoCreateInstance`, and exact 2-export `.def` |
+| [src/proxy/x3daudio_proxy.cpp](../../src/proxy/x3daudio_proxy.cpp), [x3daudio1_7.def](../../src/proxy/x3daudio1_7.def), [version.rc](../../src/proxy/version.rc) | Loader-lock-safe `DllMain`, lazy `System32\X3DAudio1_7.dll` init, `HookedCoCreateInstance`, exact 2-export `.def`, and `VS_VERSION_INFO` metadata (`1.0.0.0`) |
 
 ## Locking & Teardown Invariants
 
