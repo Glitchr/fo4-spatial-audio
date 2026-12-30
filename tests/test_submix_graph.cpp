@@ -1,4 +1,5 @@
 #include "test_framework.h"
+#include "core/filter_svf.h"
 #include "core/submix_graph.h"
 
 #include <algorithm>
@@ -289,4 +290,36 @@ TEST_CASE(SubmixGraph_CycleProtectionAndRemoveVoiceCleanup) {
     // RemoveVoice publishes promoted=false to snapshotTarget before removal
     graph.RemoveVoice(10, tr);
     REQUIRE(!snapLock.Load().promoted);
+}
+
+TEST_CASE(SubmixGraph_OutputFilterPerSendDoesNotClobberDryFilterBeforeSetSource3D) {
+    SubmixGraph graph;
+    std::vector<PromotionTransition> tr;
+    Seqlock<VoiceSnapshot> snapLock;
+
+    graph.AddVoice(1, VoiceKind::Mastering, 8);
+    graph.AddVoice(2, VoiceKind::Submix, 2);
+    graph.SetEffectChain(2, {{true, ClassifyEffect(kClsidAudioReverb27, L"AudioReverb")}}, tr);
+    graph.AddVoice(10, VoiceKind::Source, 1, &snapLock);
+
+    // Fallout 4 sets 2 filtered sends: dry -> master (1), wet -> reverb submix (2)
+    graph.SetOutputVoices(10, {{1, true}, {2, true}}, tr);
+
+    // Before SetSource3DState (dryDestVoiceId == 0):
+    // Set dry low-pass filter on master, then set different filter (bypass/high-pass) on reverb submix!
+    FilterParams dryLp{kFilterLowPass, 0.25f, 1.0f, true};
+    FilterParams revBypass{kFilterLowPass, 1.0f, 1.0f, true};
+    graph.SetOutputFilterParameters(10, 1, dryLp, 0, tr);
+    graph.SetOutputFilterParameters(10, 2, revBypass, 0, tr);
+
+    // Now promote source on dry dest = master (1)
+    Vec3 p[2] = {{0.0f, 0.0f, -10.0f}, {0.0f, 0.0f, -10.0f}};
+    float g[2] = {0.4f, 0.4f};
+    graph.SetSource3DState(10, 1, p, g, 0, tr);
+
+    VoiceSnapshot snap = snapLock.Load();
+    REQUIRE(snap.promoted);
+    REQUIRE(snap.outputFilter.enabled);
+    REQUIRE_EQ(snap.outputFilter.type, kFilterLowPass);
+    REQUIRE_NEAR(snap.outputFilter.frequency, 0.25f, 1e-5f);
 }

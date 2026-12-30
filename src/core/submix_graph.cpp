@@ -197,9 +197,9 @@ void SubmixGraph::SetOutputVoices(
             node.dryDestVoiceId = 0u;
             node.dryGain[0] = 0.0f;
             node.dryGain[1] = 0.0f;
-            node.outputFilter = FilterParams{};
         }
     }
+    node.defaultOutputFilter = FilterParams{};
 
     RecomputeAndPublishLocked(outTransitions);
 }
@@ -590,17 +590,16 @@ void SubmixGraph::ApplyDeferredOpLocked(const DeferredOp& op) {
         }
         case DeferredOpKind::SetOutputFilter: {
             const uint64_t resolvedDest = ResolveDestinationLocked(op.voiceId, op.destVoiceId);
-            const uint64_t resolvedDry = ResolveDestinationLocked(op.voiceId, node.dryDestVoiceId);
-            if (resolvedDest == resolvedDry || node.dryDestVoiceId == 0u) {
-                bool filterAllowed = node.sends.empty();
-                for (const auto& edge : node.sends) {
+            if (node.sends.empty()) {
+                node.defaultOutputFilter = op.filter;
+            } else {
+                for (auto& edge : node.sends) {
                     if (edge.destVoiceId == resolvedDest) {
-                        filterAllowed = edge.useFilter;
+                        if (edge.useFilter) {
+                            edge.outputFilter = op.filter;
+                        }
                         break;
                     }
-                }
-                if (filterAllowed) {
-                    node.outputFilter = op.filter;
                 }
             }
             break;
@@ -715,7 +714,18 @@ void SubmixGraph::RecomputeAndPublishLocked(std::vector<PromotionTransition>& ou
         snap.channelPosRH[1] = node.channelPosRH[1];
         snap.channelGain[0] = ev.effGain[0];
         snap.channelGain[1] = ev.effGain[1];
-        snap.outputFilter = node.outputFilter;
+        if (node.sends.empty()) {
+            snap.outputFilter = node.defaultOutputFilter;
+        } else {
+            FilterParams dryFilter{};
+            for (const auto& edge : node.sends) {
+                if (edge.destVoiceId == ev.resolvedDryDest) {
+                    dryFilter = edge.outputFilter;
+                    break;
+                }
+            }
+            snap.outputFilter = dryFilter;
+        }
 
         node.lastSnapshot = snap;
         if (node.snapshotTarget != nullptr) {

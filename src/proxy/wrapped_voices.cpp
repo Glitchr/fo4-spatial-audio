@@ -552,6 +552,9 @@ HRESULT STDMETHODCALLTYPE WrappedSourceVoice::GetEffectParameters(
 
 HRESULT STDMETHODCALLTYPE WrappedSourceVoice::SetFilterParameters(
     const XAUDIO2_FILTER_PARAMETERS_27* pParameters, UINT32 OperationSet) {
+    if (owner_ != nullptr && pParameters != nullptr) {
+        owner_->RecordVoiceFilterCall();
+    }
     return realVoice_->SetFilterParameters(pParameters, OperationSet);
 }
 
@@ -564,6 +567,7 @@ HRESULT STDMETHODCALLTYPE WrappedSourceVoice::SetOutputFilterParameters(
     IXAudio2Voice27* realDest = owner_->UnwrapVoice(pDestinationVoice);
     const HRESULT hr = realVoice_->SetOutputFilterParameters(realDest, pParameters, OperationSet);
     if (SUCCEEDED(hr) && pParameters != nullptr && owner_ != nullptr) {
+        owner_->RecordOutputFilterCall();
         const uint64_t destId = owner_->ResolveDestinationVoice(voiceId_, pDestinationVoice);
         FilterParams fp{};
         fp.type = static_cast<uint32_t>(pParameters->Type);

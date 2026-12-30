@@ -185,6 +185,7 @@ private:
         uint64_t destVoiceId = 0;
         bool useFilter = false;
         float edgeMatrixGain = 1.0f;
+        FilterParams outputFilter = {};
     };
 
     struct VoiceNode {
@@ -202,7 +203,7 @@ private:
         uint64_t dryDestVoiceId = 0;
         Vec3 channelPosRH[2] = {};
         float dryGain[2] = {0.0f, 0.0f};
-        FilterParams outputFilter = {};
+        FilterParams defaultOutputFilter = {};
         bool currentlyPromoted = false;
         VoiceSnapshot lastSnapshot{};
     };

@@ -231,6 +231,7 @@ TEST_CASE(SpatialSampleFifo_UnderrunEmits3MsFadeToSilence) {
     bool hadAudio = fifo.Pull(ring, 480, *block);
     REQUIRE(!hadAudio);
     REQUIRE(fifo.IsInUnderrun());
+    REQUIRE_EQ(fifo.UnderrunCount(), 1ull);
     REQUIRE_EQ(block->frameCount, 480u);
 
     // Sample 0 should be close to 0.8f, midpoint (~72) near 0.4f, sample >= 144 exact 0.0f

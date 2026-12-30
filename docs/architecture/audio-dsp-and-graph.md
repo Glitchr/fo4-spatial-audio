@@ -26,7 +26,7 @@ Pure C++20 offline-tested core (`spatial_core`) powering coordinate transforms, 
 | [src/core/resampler.h](../../src/core/resampler.h), [resampler.cpp](../../src/core/resampler.cpp) | Per-channel stateful cubic-Hermite resampler using exact `std::gcd` rational phase stepping (zero long-session drift, 48 kHz `memcpy` fast path) |
 | [src/core/voice_snapshot.h](../../src/core/voice_snapshot.h) | C++20 race-free `Seqlock<VoiceSnapshot>` backed by atomic 32-bit words for lock-free audio-thread reads |
 | [src/core/quantum_queue.h](../../src/core/quantum_queue.h), [quantum_queue.cpp](../../src/core/quantum_queue.cpp) | Heap-allocated 6-slot lock-free SPSC `QuantumRingBuffer` and render-thread `SpatialSampleFifo` (arbitrary `frameCount`, mid-pull voice start/end zero-padding, 144-sample 3 ms underrun fade, uniform adaptive overrun slip) |
-| [src/core/submix_graph.h](../../src/core/submix_graph.h), [submix_graph.cpp](../../src/core/submix_graph.cpp) | Control-thread send graph (`SubmixGraph`), `ClassifyEffect` (`AudioVolumeMeter` vs `Reverb` vs audible FX), all 6 deferred `OperationSet` ops + `XAUDIO2_COMMIT_ALL (0)`, overflow budget priority with `+15%` hysteresis and split-stereo `slotCost = 2`, cycle protection |
+| [src/core/submix_graph.h](../../src/core/submix_graph.h), [submix_graph.cpp](../../src/core/submix_graph.cpp) | Control-thread send graph (`SubmixGraph`), `ClassifyEffect` (`AudioVolumeMeter` vs `Reverb` vs audible FX), per-send-edge output filters (preventing reverb-send filters from clobbering dry distance filters), all 6 deferred `OperationSet` ops + `XAUDIO2_COMMIT_ALL (0)`, overflow budget priority with `+15%` hysteresis and split-stereo `slotCost = 2`, cycle protection |
 
 ## Invariants & Gotchas
 

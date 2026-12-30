@@ -83,6 +83,11 @@ public:
     static std::vector<EffectSlotDesc> InspectEffectChainMetadata(
         const XAUDIO2_EFFECT_CHAIN_27* pGameChain);
 
+    void RecordVoiceFilterCall() noexcept { voiceFilterCalls_.fetch_add(1u, std::memory_order_relaxed); }
+    void RecordOutputFilterCall() noexcept { outputFilterCalls_.fetch_add(1u, std::memory_order_relaxed); }
+    uint64_t VoiceFilterCalls() const noexcept { return voiceFilterCalls_.load(std::memory_order_relaxed); }
+    uint64_t OutputFilterCalls() const noexcept { return outputFilterCalls_.load(std::memory_order_relaxed); }
+
     // IUnknown
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject) override;
     ULONG STDMETHODCALLTYPE AddRef() override;
@@ -163,6 +168,8 @@ private:
     std::atomic<uint64_t> nextVoiceId_{1};
 
     WrappedMasteringVoice* activeMastering_ = nullptr;
+    std::atomic<uint64_t> voiceFilterCalls_{0};
+    std::atomic<uint64_t> outputFilterCalls_{0};
     std::atomic<uint32_t> masteringChannels_{2};
     std::atomic<uint32_t> masteringSampleRate_{48000};
     std::atomic<uint32_t> masteringChannelMask_{0x3u};

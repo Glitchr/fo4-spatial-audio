@@ -90,6 +90,7 @@ public:
     bool Pull(QuantumRingBuffer& ring, uint32_t requestedFrames, PulledSpatialBlock& out) noexcept;
 
     uint64_t TotalSlippedFrames() const noexcept { return totalSlippedFrames_; }
+    uint64_t UnderrunCount() const noexcept { return underrunCount_; }
     bool IsInUnderrun() const noexcept { return inUnderrun_; }
 
 private:
@@ -111,6 +112,7 @@ private:
     bool inUnderrun_ = true;
     bool slipping_ = false;
     uint64_t totalSlippedFrames_ = 0;
+    uint64_t underrunCount_ = 0;
 };
 
 } // namespace fo4_spatial

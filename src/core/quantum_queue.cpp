@@ -71,6 +71,7 @@ void SpatialSampleFifo::Reset() noexcept {
     inUnderrun_ = true;
     slipping_ = false;
     totalSlippedFrames_ = 0u;
+    underrunCount_ = 0u;
 }
 
 void SpatialSampleFifo::AdvanceUniformSlip(QuantumRingBuffer& ring, uint32_t slipFrames) noexcept {
@@ -282,6 +283,7 @@ bool SpatialSampleFifo::Pull(
 
     if (outPos < targetFrames) {
         inUnderrun_ = true;
+        ++underrunCount_;
         ApplyUnderrunFade(outPos, targetFrames, out);
     }
 

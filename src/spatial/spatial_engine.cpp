@@ -239,12 +239,21 @@ void SpatialEngine::PollHotkeyAndConfig(
             outBypassToggled = true;
             GlobalLogger().Log(
                 LogLevel::Info,
-                "Hotkey A/B toggle: %s (passes=%llu, dropped=%llu, bedPeakMilli=%u, dynPeakMilli=%u)",
+                "Hotkey A/B toggle: %s (passes=%llu, dropped=%llu, underruns=%llu, slipped=%llu, "
+                "bedPeakMilli=%u, dynPeakMilli=%u, dynJumpMilli=%u, dynActiveMax=%u, dynMinDistMm=%u, "
+                "voiceFlt=%llu, outFlt=%llu)",
                 nowBypassed ? "Bypass (Vanilla XAudio2)" : "Spatial Audio Active",
                 static_cast<unsigned long long>(renderPasses_.load(std::memory_order_relaxed)),
                 static_cast<unsigned long long>((owner_ && owner_->RingBuffer()) ? owner_->RingBuffer()->DroppedCount() : 0u),
+                static_cast<unsigned long long>(underrunCount_.load(std::memory_order_relaxed)),
+                static_cast<unsigned long long>(slippedFrames_.load(std::memory_order_relaxed)),
                 maxBedPeakMilli_.load(std::memory_order_relaxed),
-                maxDynPeakMilli_.load(std::memory_order_relaxed));
+                maxDynPeakMilli_.load(std::memory_order_relaxed),
+                maxDynJumpMilli_.load(std::memory_order_relaxed),
+                maxDynActive_.load(std::memory_order_relaxed),
+                minDynDistMilli_.load(std::memory_order_relaxed),
+                static_cast<unsigned long long>(owner_ ? owner_->VoiceFilterCalls() : 0u),
+                static_cast<unsigned long long>(owner_ ? owner_->OutputFilterCalls() : 0u));
         }
         prevHotkeyDown_ = comboDown;
     }
@@ -546,6 +555,8 @@ void SpatialEngine::RenderThreadMain() {
 
             if (ring != nullptr && frameCount > 0u) {
                 fifo.Pull(*ring, frameCount, *pulledBlock);
+                underrunCount_.store(fifo.UnderrunCount(), std::memory_order_relaxed);
+                slippedFrames_.store(fifo.TotalSlippedFrames(), std::memory_order_relaxed);
             } else {
                 pulledBlock->frameCount = std::min(frameCount, kMaxQuantumFrames);
                 pulledBlock->bedChannels = 0u;
@@ -673,6 +684,13 @@ void SpatialEngine::RenderThreadMain() {
                 obj->SetPosition(vb.posRH.x, vb.posRH.y, vb.posRH.z);
                 obj->SetVolume(1.0f); // Smoothed linear gain is already applied in float32 PCM
 
+                const float distM = std::sqrt(
+                    vb.posRH.x * vb.posRH.x + vb.posRH.y * vb.posRH.y + vb.posRH.z * vb.posRH.z);
+                const uint32_t distMm = static_cast<uint32_t>(std::min(distM, 10000.0f) * 1000.0f);
+                if (distMm < minDynDistMilli_.load(std::memory_order_relaxed)) {
+                    minDynDistMilli_.store(distMm, std::memory_order_relaxed);
+                }
+
                 BYTE* buf = nullptr;
                 UINT32 bufBytes = 0u;
                 if (SUCCEEDED(obj->GetBuffer(&buf, &bufBytes)) && buf != nullptr) {
@@ -682,13 +700,22 @@ void SpatialEngine::RenderThreadMain() {
                     if (copyN > 0u) {
                         std::memcpy(buf, vb.samples, static_cast<size_t>(copyN) * sizeof(float));
                         float pk = 0.0f;
+                        float maxJ = 0.0f;
                         for (uint32_t i = 0; i < copyN; ++i) {
                             const float a = std::fabs(vb.samples[i]);
                             if (a > pk) pk = a;
+                            if (i > 0u) {
+                                const float j = std::fabs(vb.samples[i] - vb.samples[i - 1u]);
+                                if (j > maxJ) maxJ = j;
+                            }
                         }
                         const uint32_t m = static_cast<uint32_t>(std::min(pk, 100.0f) * 1000.0f);
                         if (m > maxDynPeakMilli_.load(std::memory_order_relaxed)) {
                             maxDynPeakMilli_.store(m, std::memory_order_relaxed);
+                        }
+                        const uint32_t jm = static_cast<uint32_t>(std::min(maxJ, 100.0f) * 1000.0f);
+                        if (jm > maxDynJumpMilli_.load(std::memory_order_relaxed)) {
+                            maxDynJumpMilli_.store(jm, std::memory_order_relaxed);
                         }
                     }
                     if (maxSamples > copyN) {
@@ -700,6 +727,11 @@ void SpatialEngine::RenderThreadMain() {
                 } else {
                     dynBufFail_.fetch_add(1u, std::memory_order_relaxed);
                 }
+            }
+
+            const uint32_t activeDynNow = static_cast<uint32_t>(activeDynamic.size());
+            if (activeDynNow > maxDynActive_.load(std::memory_order_relaxed)) {
+                maxDynActive_.store(activeDynNow, std::memory_order_relaxed);
             }
 
             hr = stream->EndUpdatingAudioObjects();

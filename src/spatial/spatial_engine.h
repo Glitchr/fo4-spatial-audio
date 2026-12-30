@@ -91,6 +91,11 @@ private:
     std::atomic<uint64_t> dynBufFail_{0};
     std::atomic<uint32_t> maxBedPeakMilli_{0};
     std::atomic<uint32_t> maxDynPeakMilli_{0};
+    std::atomic<uint64_t> underrunCount_{0};
+    std::atomic<uint64_t> slippedFrames_{0};
+    std::atomic<uint32_t> maxDynActive_{0};
+    std::atomic<uint32_t> minDynDistMilli_{0xFFFFFFFFu};
+    std::atomic<uint32_t> maxDynJumpMilli_{0};
 
     HANDLE hStopEvent_ = nullptr;
     HANDLE hRebuildEvent_ = nullptr;
