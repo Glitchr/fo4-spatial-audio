@@ -161,6 +161,18 @@ TEST_CASE(XAudio27Abi_InspectLiveAudioVolumeMeter27) {
     REQUIRE(cls.isMeter == true);
     REQUIRE(cls.isReverb == false);
     REQUIRE(cls.hasAudibleEffect == false);
+
+    // Also inspect live XAudio2_7 AudioReverb CLSID
+    IUnknown* reverb = nullptr;
+    hr = CoCreateInstance(
+        kClsidAudioReverb27Guid, nullptr, CLSCTX_INPROC_SERVER, IID_IUnknown,
+        reinterpret_cast<void**>(&reverb));
+    REQUIRE(SUCCEEDED(hr) && reverb != nullptr);
+    EffectClassification revCls = InspectEffectMetadata(reverb);
+    reverb->Release();
+    REQUIRE(revCls.isMeter == false);
+    REQUIRE(revCls.isReverb == true);
+    REQUIRE(revCls.hasAudibleEffect == true);
 }
 
 namespace {

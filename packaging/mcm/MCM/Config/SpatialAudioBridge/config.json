@@ -1,0 +1,114 @@
+{
+  "modName": "SpatialAudioBridge",
+  "displayName": "Spatial Audio Bridge",
+  "minMcmVersion": 1,
+  "pluginRequirements": [],
+  "content": [
+    {
+      "text": "General",
+      "type": "section"
+    },
+    {
+      "id": "bEnabled:General",
+      "text": "Enable Spatial Audio Bridge",
+      "type": "switcher",
+      "help": "Master toggle for routing 3D audio to Windows Spatial Sound (DTS Headphone:X, Dolby Atmos, Windows Sonic). Applies live.",
+      "valueOptions": {
+        "sourceType": "ModSettingBool"
+      }
+    },
+    {
+      "id": "iMode:General",
+      "text": "Routing Mode",
+      "type": "stepper",
+      "help": "Unified renders 3D dynamic objects and the 2D/reverb bed through one synchronized Spatial Audio stream. Split leaves 2D/reverb on XAudio2 (diagnostic fallback).",
+      "valueOptions": {
+        "options": [
+          "Unified (Recommended)",
+          "Split"
+        ],
+        "sourceType": "ModSettingInt"
+      }
+    },
+    {
+      "id": "iStereoBedMode:General",
+      "text": "2.0 Static Bed Routing",
+      "type": "stepper",
+      "help": "Controls how stereo 2D UI, music, and reverb are routed in Unified mode: head-locked stereo or virtualized front speakers.",
+      "valueOptions": {
+        "options": [
+          "Head-Locked Stereo",
+          "Virtualized Front Speakers"
+        ],
+        "sourceType": "ModSettingInt"
+      }
+    },
+    {
+      "id": "iMaxDynamicObjects:General",
+      "text": "Max Dynamic 3D Objects",
+      "type": "slider",
+      "help": "Maximum concurrent dynamic spatial objects (clamped to endpoint capability, up to 128 on DTS Headphone:X).",
+      "valueOptions": {
+        "min": 16,
+        "max": 128,
+        "step": 8,
+        "sourceType": "ModSettingInt"
+      }
+    },
+    {
+      "id": "fDistanceScale:General",
+      "text": "Distance Scale Override",
+      "type": "slider",
+      "help": "0.00 auto-derives meters from X3DAudioInitialize SpeedOfSound (recommended). Non-zero values override world-unit-to-meter scaling.",
+      "valueOptions": {
+        "min": 0.0,
+        "max": 2.0,
+        "step": 0.05,
+        "sourceType": "ModSettingFloat"
+      }
+    },
+    {
+      "id": "iStereoEmitterMode:General",
+      "text": "Stereo 3D Emitter Handling",
+      "type": "stepper",
+      "help": "How 2-channel 3D sounds are spatialized: downmix to 1 object, split to 2 objects using channel azimuths, or keep in static bed.",
+      "valueOptions": {
+        "options": [
+          "Downmix",
+          "Split Stereo",
+          "Static Bed"
+        ],
+        "sourceType": "ModSettingInt"
+      }
+    },
+    {
+      "id": "bBypassEffectSubmixes:General",
+      "text": "Promote Voices Through Audible FX Submixes",
+      "type": "switcher",
+      "help": "Off (recommended) keeps 3D voices routed through custom EQ/helmet/radio DSP submixes in the static bed so those effects stay audible. Reverb sends are always preserved.",
+      "valueOptions": {
+        "sourceType": "ModSettingBool"
+      }
+    },
+    {
+      "text": "Diagnostics",
+      "type": "section"
+    },
+    {
+      "id": "iLogLevel:Logging",
+      "text": "Session Log Level",
+      "type": "stepper",
+      "help": "Verbosity written to x3daudio1_7_spatial.log.",
+      "valueOptions": {
+        "options": [
+          "Off",
+          "Error",
+          "Warn",
+          "Info",
+          "Debug"
+        ],
+        "sourceType": "ModSettingInt"
+      }
+    }
+  ]
+}

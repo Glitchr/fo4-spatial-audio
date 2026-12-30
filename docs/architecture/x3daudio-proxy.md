@@ -2,6 +2,7 @@
 covers:
   - "src/proxy/**"
   - "tests/test_xaudio27_abi.cpp"
+  - "tests/hw_harness.cpp"
 ---
 # X3DAudio Proxy, XAudio2.7 ABI Wrappers, and Custom XAPOs
 

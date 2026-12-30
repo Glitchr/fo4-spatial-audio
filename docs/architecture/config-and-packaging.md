@@ -2,17 +2,20 @@
 covers:
   - "src/config/**"
   - "tests/test_ini_config.cpp"
+  - "packaging/mcm/**"
 ---
-# Config, Hot-Reload Watcher, and Session Logging
+# Config, Hot-Reload Watcher, Session Logging, and Optional MCM Addon
 
-Plain INI configuration parser, MCM typed-key overlay support, lightweight metadata hot-reload watcher, and thread-safe session logger.
+Plain INI configuration parser, MCM typed-key overlay support, lightweight metadata hot-reload watcher, thread-safe live-readable session logger, and zero-ESP Fallout 4 MCM UI package.
 
 ## Key Files
 
 | File | Responsibility |
 | --- | --- |
 | [src/config/ini_config.h](../../src/config/ini_config.h), [ini_config.cpp](../../src/config/ini_config.cpp) | `OverlayIniFile`, `LoadBridgeConfig` (defaults -> root INI -> MCM INI), `ConfigWatcher` (`GetFileAttributesExW` mtime + size check), and `ResolveLogPath` (`%LOCALAPPDATA%\x3daudio1_7_spatial` fallback) |
-| [src/config/logger.h](../../src/config/logger.h), [logger.cpp](../../src/config/logger.cpp) | Lock-safe `SessionLogger` with atomic level fast-path (`Off`/`Error`/`Warn`/`Info`/`Debug`) |
+| [src/config/logger.h](../../src/config/logger.h), [logger.cpp](../../src/config/logger.cpp) | Lock-safe `SessionLogger` opened with `_SH_DENYWR` (live-readable while the game runs) and atomic level fast-path (`Off`/`Error`/`Warn`/`Info`/`Debug`) |
+| [packaging/mcm/MCM/Config/SpatialAudioBridge/config.json](../../packaging/mcm/MCM/Config/SpatialAudioBridge/config.json) | Zero-ESP Fallout 4 MCM definition (`"pluginRequirements": []`, 8 controls covering `bEnabled`, `iMode`, `iStereoBedMode`, `iMaxDynamicObjects`, `fDistanceScale`, `iStereoEmitterMode`, `bBypassEffectSubmixes`, `iLogLevel`) |
+| [packaging/mcm/MCM/Config/SpatialAudioBridge/settings.ini](../../packaging/mcm/MCM/Config/SpatialAudioBridge/settings.ini) | Matching MCM default values under `[General]` and `[Logging]`, verified by `test_ini_config.cpp` to parse to exact default `BridgeConfig` |
 
 ## Precedence & Hot-Reload Rules
 

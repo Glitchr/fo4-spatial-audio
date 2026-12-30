@@ -81,6 +81,9 @@ if(BUILD_TESTING)
         tests/test_ini_config.cpp
         tests/test_xaudio27_abi.cpp
     )
+    target_compile_definitions(unit_tests PRIVATE
+        FO4_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    )
     target_link_libraries(unit_tests PRIVATE
         spatial_core
         ole32
@@ -89,4 +92,13 @@ if(BUILD_TESTING)
         user32
     )
     add_test(NAME unit_tests COMMAND unit_tests)
+
+    add_executable(hw_harness
+        tests/hw_harness.cpp
+    )
+    target_link_libraries(hw_harness PRIVATE
+        spatial_project_options
+        x3daudio1_7
+        ole32
+    )
 endif()

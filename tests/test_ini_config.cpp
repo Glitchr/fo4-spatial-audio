@@ -235,3 +235,32 @@ TEST_CASE(IniConfig_ResolveLogPathAndSessionLoggerFallback) {
     REQUIRE(content.find("debug-should-not-appear") == std::string::npos);
     REQUIRE(content.find("hello spatial 128") != std::string::npos);
 }
+
+TEST_CASE(IniConfig_CommittedMcmDefaultSettingsIniMatchesExactDefaults) {
+    fs::path mcmDefaults = fs::path(FO4_SOURCE_DIR) /
+        "packaging" / "mcm" / "MCM" / "Config" / "SpatialAudioBridge" / "settings.ini";
+    REQUIRE(fs::exists(mcmDefaults));
+
+    // Overlay onto non-default sentinel config to prove every single MCM key actually parsed
+    BridgeConfig cfg{};
+    cfg.enabled = false;
+    cfg.mode = BridgeMode::Split;
+    cfg.stereoBedMode = StereoBedMode::Speakers;
+    cfg.maxDynamicObjects = 16;
+    cfg.distanceScale = 1.5f;
+    cfg.stereoEmitterMode = StereoEmitterMode::Bed;
+    cfg.bypassEffectSubmixes = true;
+    cfg.logLevel = LogLevel::Off;
+
+    REQUIRE(OverlayIniFile(mcmDefaults.wstring(), cfg));
+
+    BridgeConfig expected{};
+    REQUIRE(cfg.enabled == expected.enabled);
+    REQUIRE(cfg.mode == expected.mode);
+    REQUIRE(cfg.stereoBedMode == expected.stereoBedMode);
+    REQUIRE_EQ(cfg.maxDynamicObjects, expected.maxDynamicObjects);
+    REQUIRE_NEAR(cfg.distanceScale, expected.distanceScale, 1e-6f);
+    REQUIRE(cfg.stereoEmitterMode == expected.stereoEmitterMode);
+    REQUIRE(cfg.bypassEffectSubmixes == expected.bypassEffectSubmixes);
+    REQUIRE(cfg.logLevel == expected.logLevel);
+}

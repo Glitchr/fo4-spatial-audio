@@ -45,9 +45,9 @@ inline constexpr GUID kIidIXAPOParameters_28 = {
 inline constexpr GUID kClsidAudioVolumeMeter27Guid = {
     0xcac1105fu, 0x619bu, 0x4d04u, {0x83u, 0x1au, 0x44u, 0xe1u, 0xcbu, 0xf1u, 0x2du, 0x57u}};
 
-// CLSID_AudioReverb (XAudio2.7): {6F6EA3A9-2CF5-41CF-91C1-2170B1540063}
+// CLSID_AudioReverb (XAudio2.7): {6A93130E-1D53-41D1-A9CF-E758800BB179}
 inline constexpr GUID kClsidAudioReverb27Guid = {
-    0x6f6ea3a9u, 0x2cf5u, 0x41cfu, {0x91u, 0xc1u, 0x21u, 0x70u, 0xb1u, 0x54u, 0x00u, 0x63u}};
+    0x6a93130eu, 0x1d53u, 0x41d1u, {0xa9u, 0xcfu, 0xe7u, 0x58u, 0x80u, 0x0bu, 0xb1u, 0x79u}};
 
 // KSDATAFORMAT_SUBTYPE_IEEE_FLOAT: {00000003-0000-0010-8000-00aa00389b71}
 inline constexpr GUID kSubFormatIeeeFloat = {

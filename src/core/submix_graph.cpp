@@ -60,6 +60,7 @@ EffectClassification ClassifyEffect(const EffectGuid& clsid, const std::wstring&
     }
 
     if (clsid == kClsidAudioReverb27 ||
+        clsid == kClsidAudioReverb20 ||
         clsid == kClsidAudioReverb29 ||
         clsid == kClsidFxReverb27 ||
         clsid == kClsidFxReverb29 ||

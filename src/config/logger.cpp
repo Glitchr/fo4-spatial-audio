@@ -5,6 +5,7 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <share.h>
 
 namespace fo4_spatial {
 
@@ -41,8 +42,8 @@ bool SessionLogger::Open(
     if (activePath_.empty()) {
         return false;
     }
-    FILE* f = nullptr;
-    if (_wfopen_s(&f, activePath_.c_str(), L"wb") != 0 || f == nullptr) {
+    FILE* f = _wfsopen(activePath_.c_str(), L"wb", _SH_DENYWR);
+    if (f == nullptr) {
         return false;
     }
     file_ = f;
