@@ -1,0 +1,21 @@
+# Build outputs
+build/
+out/
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.dll
+*.exe
+
+# IDE / Editor
+.vs/
+.vscode/
+*.user
+*.suo
+CMakeUserPresets.json
+
+# Runtime logs & local scratch
+*.log
+.agents/memory
