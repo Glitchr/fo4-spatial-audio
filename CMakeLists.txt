@@ -39,10 +39,34 @@ add_library(spatial_core STATIC
     src/core/submix_graph.cpp
     src/config/ini_config.cpp
     src/config/logger.cpp
+    src/spatial/device_monitor.cpp
+    src/spatial/spatial_engine.cpp
+    src/proxy/xapo_base.cpp
+    src/proxy/spatial_tap_xapo.cpp
+    src/proxy/mastering_bed_xapo.cpp
+    src/proxy/wrapped_voices.cpp
+    src/proxy/wrapped_xaudio2.cpp
+    src/proxy/iat_hook.cpp
 )
 target_link_libraries(spatial_core
     PUBLIC spatial_project_options
     PRIVATE ole32 avrt uuid user32
+)
+
+add_library(x3daudio1_7 SHARED
+    src/proxy/x3daudio_proxy.cpp
+    src/proxy/x3daudio1_7.def
+)
+set_target_properties(x3daudio1_7 PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "x3daudio1_7"
+)
+target_link_libraries(x3daudio1_7 PRIVATE
+    spatial_core
+    ole32
+    avrt
+    uuid
+    user32
 )
 
 if(BUILD_TESTING)
@@ -55,6 +79,7 @@ if(BUILD_TESTING)
         tests/test_quantum_queue.cpp
         tests/test_submix_graph.cpp
         tests/test_ini_config.cpp
+        tests/test_xaudio27_abi.cpp
     )
     target_link_libraries(unit_tests PRIVATE
         spatial_core

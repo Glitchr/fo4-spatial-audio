@@ -1,0 +1,708 @@
+#include "spatial/spatial_engine.h"
+#include "spatial/device_monitor.h"
+#include "config/logger.h"
+#include "core/math_spatial.h"
+
+#include <audioclient.h>
+#include <avrt.h>
+#include <mmdeviceapi.h>
+#include <objbase.h>
+#include <spatialaudioclient.h>
+
+#include <algorithm>
+#include <cstring>
+#include <unordered_map>
+#include <vector>
+
+namespace fo4_spatial {
+
+namespace {
+
+class StreamBudgetNotify final : public ISpatialAudioObjectRenderStreamNotify {
+public:
+    StreamBudgetNotify(std::atomic<int32_t>* pendingBudget, HANDLE hNotifyEvent) noexcept
+        : pendingBudget_(pendingBudget), hNotifyEvent_(hNotifyEvent) {}
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject) override {
+        if (ppvObject == nullptr) {
+            return E_POINTER;
+        }
+        if (IsEqualIID(riid, IID_IUnknown) ||
+            IsEqualIID(riid, __uuidof(ISpatialAudioObjectRenderStreamNotify))) {
+            *ppvObject = static_cast<ISpatialAudioObjectRenderStreamNotify*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppvObject = nullptr;
+        return E_NOINTERFACE;
+    }
+
+    ULONG STDMETHODCALLTYPE AddRef() override {
+        return refCount_.fetch_add(1u, std::memory_order_relaxed) + 1u;
+    }
+
+    ULONG STDMETHODCALLTYPE Release() override {
+        const ULONG n = refCount_.fetch_sub(1u, std::memory_order_acq_rel) - 1u;
+        if (n == 0u) {
+            delete this;
+        }
+        return n;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnAvailableDynamicObjectCountChange(
+        ISpatialAudioObjectRenderStreamBase*,
+        LONGLONG,
+        UINT32 availableDynamicObjectCountChange) override {
+        if (pendingBudget_ != nullptr) {
+            pendingBudget_->store(
+                static_cast<int32_t>(availableDynamicObjectCountChange),
+                std::memory_order_release);
+        }
+        if (hNotifyEvent_ != nullptr) {
+            SetEvent(hNotifyEvent_);
+        }
+        return S_OK;
+    }
+
+private:
+    std::atomic<ULONG> refCount_{1};
+    std::atomic<int32_t>* pendingBudget_ = nullptr;
+    HANDLE hNotifyEvent_ = nullptr;
+};
+
+template <typename T>
+void SafeRelease(T*& ptr) noexcept {
+    if (ptr != nullptr) {
+        ptr->Release();
+        ptr = nullptr;
+    }
+}
+
+bool SelectPreferredMono48kFloatFormat(
+    ISpatialAudioClient* client,
+    WAVEFORMATEX& outFmt) noexcept {
+    IAudioFormatEnumerator* enumerator = nullptr;
+    if (FAILED(client->GetSupportedAudioObjectFormatEnumerator(&enumerator)) || enumerator == nullptr) {
+        return false;
+    }
+
+    UINT32 count = 0;
+    bool found = false;
+    if (SUCCEEDED(enumerator->GetCount(&count)) && count > 0u) {
+        WAVEFORMATEX* fallback = nullptr;
+        for (UINT32 i = 0; i < count; ++i) {
+            WAVEFORMATEX* fmt = nullptr;
+            if (FAILED(enumerator->GetFormat(i, &fmt)) || fmt == nullptr) {
+                continue;
+            }
+            if (fallback == nullptr) {
+                fallback = fmt;
+            }
+            if (fmt->nChannels == 1u &&
+                fmt->nSamplesPerSec == kSpatialSampleRate &&
+                fmt->wBitsPerSample == 32u) {
+                outFmt = *fmt;
+                found = true;
+                break;
+            }
+        }
+        if (!found && fallback != nullptr) {
+            outFmt = *fallback;
+            found = true;
+        }
+    }
+
+    enumerator->Release();
+    return found;
+}
+
+} // namespace
+
+SpatialEngine::SpatialEngine(
+    WrappedIXAudio2* owner,
+    const BridgeConfig& initialConfig,
+    const std::wstring& rootIniPath,
+    const std::wstring& mcmIniPath,
+    bool selfDeleteOnEngineRelease)
+    : owner_(owner),
+      rootIniPath_(rootIniPath),
+      mcmIniPath_(mcmIniPath),
+      selfDeleteOnEngineRelease_(selfDeleteOnEngineRelease),
+      config_(initialConfig) {
+    hStopEvent_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    hRebuildEvent_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    hMasteringChangeEvent_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    hMasteringPausedEvent_ = CreateEventW(nullptr, TRUE, TRUE, nullptr);
+}
+
+SpatialEngine::~SpatialEngine() {
+    Stop();
+    if (hStopEvent_) CloseHandle(hStopEvent_);
+    if (hRebuildEvent_) CloseHandle(hRebuildEvent_);
+    if (hMasteringChangeEvent_) CloseHandle(hMasteringChangeEvent_);
+    if (hMasteringPausedEvent_) CloseHandle(hMasteringPausedEvent_);
+}
+
+void SpatialEngine::SetDistanceScaleCallback(DistanceScaleCallback cb) {
+    distanceScaleCb_ = std::move(cb);
+}
+
+void SpatialEngine::Start() {
+    if (started_) {
+        return;
+    }
+    stopRequested_.store(false, std::memory_order_release);
+    if (hStopEvent_) {
+        ResetEvent(hStopEvent_);
+    }
+    started_ = true;
+    renderThread_ = std::thread(&SpatialEngine::RenderThreadMain, this);
+}
+
+void SpatialEngine::Stop() {
+    if (!started_) {
+        return;
+    }
+    stopRequested_.store(true, std::memory_order_release);
+    if (hStopEvent_) SetEvent(hStopEvent_);
+    if (hMasteringPausedEvent_) SetEvent(hMasteringPausedEvent_);
+    if (renderThread_.joinable()) {
+        renderThread_.join();
+    }
+    started_ = false;
+}
+
+void SpatialEngine::OnMasteringVoiceCreated(
+    uint32_t channels, uint32_t sampleRate, uint32_t channelMask) noexcept {
+    masterChannels_.store(channels, std::memory_order_release);
+    masterSampleRate_.store(sampleRate, std::memory_order_release);
+    masterChannelMask_.store(channelMask, std::memory_order_release);
+    if (hMasteringPausedEvent_) {
+        ResetEvent(hMasteringPausedEvent_);
+    }
+    masteringReady_.store(true, std::memory_order_release);
+    if (hMasteringChangeEvent_) {
+        SetEvent(hMasteringChangeEvent_);
+    }
+}
+
+void SpatialEngine::OnMasteringVoiceDestroyed() noexcept {
+    masteringReady_.store(false, std::memory_order_release);
+    if (hMasteringChangeEvent_) {
+        SetEvent(hMasteringChangeEvent_);
+    }
+    if (started_ && hMasteringPausedEvent_ != nullptr) {
+        WaitForSingleObject(hMasteringPausedEvent_, 2000u);
+    }
+}
+
+void SpatialEngine::OnEngineReleased() noexcept {
+    Stop();
+    if (selfDeleteOnEngineRelease_) {
+        delete this;
+    }
+}
+
+SpatialEngineStats SpatialEngine::GetStats() const noexcept {
+    return SpatialEngineStats{
+        streamActive_.load(std::memory_order_acquire),
+        activeMaxDynamic_.load(std::memory_order_acquire),
+        activeStaticBedCount_.load(std::memory_order_acquire),
+        renderPasses_.load(std::memory_order_acquire),
+        userBypassed_.load(std::memory_order_acquire),
+    };
+}
+
+void SpatialEngine::PollHotkeyAndConfig(
+    ConfigWatcher& watcher,
+    uint64_t& lastConfigPollMs,
+    bool& outNeedsRebuild,
+    bool& outBypassToggled) {
+    outNeedsRebuild = false;
+    outBypassToggled = false;
+
+    // 1. Edge-triggered live A/B toggle hotkey (default Shift+F11)
+    if (config_.toggleHotkey != 0u) {
+        const bool keyDown = (GetAsyncKeyState(static_cast<int>(config_.toggleHotkey)) & 0x8000) != 0;
+        const bool shiftOk = !config_.toggleHotkeyShift ||
+            ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0);
+        const bool comboDown = keyDown && shiftOk;
+        if (comboDown && !prevHotkeyDown_) {
+            const bool nowBypassed = !userBypassed_.load(std::memory_order_acquire);
+            userBypassed_.store(nowBypassed, std::memory_order_release);
+            outBypassToggled = true;
+            GlobalLogger().Log(
+                LogLevel::Info,
+                "Hotkey A/B toggle: %s",
+                nowBypassed ? "Bypass (Vanilla XAudio2)" : "Spatial Audio Active");
+        }
+        prevHotkeyDown_ = comboDown;
+    }
+
+    // 2. Poll INI / MCM mtime every 500 ms
+    const uint64_t nowMs = GetTickCount64();
+    if (!rootIniPath_.empty() || !mcmIniPath_.empty()) {
+        if ((nowMs - lastConfigPollMs) >= 500ull) {
+            lastConfigPollMs = nowMs;
+            BridgeConfig reloaded{};
+            bool needsRebuild = false;
+            if (watcher.PollIfChanged(reloaded, needsRebuild)) {
+                const bool enabledChanged = (reloaded.enabled != config_.enabled);
+                config_ = reloaded;
+                GlobalLogger().SetLevel(config_.logLevel);
+                if (owner_ != nullptr) {
+                    owner_->ApplyConfig(config_);
+                }
+                if (distanceScaleCb_) {
+                    distanceScaleCb_(config_.distanceScale);
+                }
+                GlobalLogger().Log(
+                    LogLevel::Info,
+                    "Hot-reloaded INI config (enabled=%d, mode=%s, stereoBed=%s, maxDyn=%u, distScale=%.3f)",
+                    config_.enabled ? 1 : 0,
+                    config_.mode == BridgeMode::Unified ? "unified" : "split",
+                    config_.stereoBedMode == StereoBedMode::Stereo ? "stereo" : "speakers",
+                    config_.maxDynamicObjects,
+                    config_.distanceScale);
+                outNeedsRebuild = needsRebuild || enabledChanged;
+            }
+        }
+    }
+}
+
+void SpatialEngine::RenderThreadMain() {
+    // Strictly initialize COM MTA on our dedicated render thread (never game threads!)
+    const HRESULT comHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+
+    DWORD mmcssTaskIdx = 0;
+    HANDLE hMmcss = AvSetMmThreadCharacteristicsW(L"Pro Audio", &mmcssTaskIdx);
+
+    IMMDeviceEnumerator* enumerator = nullptr;
+    DeviceMonitor* deviceMonitor = nullptr;
+    if (SUCCEEDED(CoCreateInstance(
+            __uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+            __uuidof(IMMDeviceEnumerator), reinterpret_cast<void**>(&enumerator))) &&
+        enumerator != nullptr) {
+        deviceMonitor = new DeviceMonitor(hRebuildEvent_);
+        enumerator->RegisterEndpointNotificationCallback(deviceMonitor);
+    }
+
+    ConfigWatcher watcher;
+    if (!rootIniPath_.empty() || !mcmIniPath_.empty()) {
+        watcher.Initialize(rootIniPath_, mcmIniPath_);
+    }
+    uint64_t lastConfigPollMs = GetTickCount64();
+
+    // Heap-allocate PulledSpatialBlock once for the thread lifetime (~560 KB)
+    auto pulledBlock = std::make_unique<PulledSpatialBlock>();
+    SpatialSampleFifo fifo;
+
+    HANDLE hSpatialEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+
+    while (!stopRequested_.load(std::memory_order_acquire)) {
+        bool cfgRebuild = false;
+        bool bypassToggled = false;
+        PollHotkeyAndConfig(watcher, lastConfigPollMs, cfgRebuild, bypassToggled);
+
+        const bool shouldRun =
+            masteringReady_.load(std::memory_order_acquire) &&
+            config_.enabled &&
+            !userBypassed_.load(std::memory_order_acquire) &&
+            owner_ != nullptr &&
+            enumerator != nullptr &&
+            hSpatialEvent != nullptr;
+
+        if (!shouldRun) {
+            streamActive_.store(false, std::memory_order_release);
+            activeMaxDynamic_.store(0u, std::memory_order_release);
+            activeStaticBedCount_.store(0u, std::memory_order_release);
+            if (owner_ != nullptr) {
+                owner_->SetSpatialActive(false);
+            }
+            fifo.Reset();
+            if (!masteringReady_.load(std::memory_order_acquire) && hMasteringPausedEvent_ != nullptr) {
+                SetEvent(hMasteringPausedEvent_);
+            }
+
+            HANDLE waitHandles[3] = {hStopEvent_, hRebuildEvent_, hMasteringChangeEvent_};
+            WaitForMultipleObjects(3, waitHandles, FALSE, 100u);
+            continue;
+        }
+
+        // Probe default eRender / eConsole endpoint for Spatial Audio capability
+        IMMDevice* device = nullptr;
+        ISpatialAudioClient* spatialClient = nullptr;
+        UINT32 endpointMaxDyn = 0u;
+
+        HRESULT hr = enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device);
+        if (SUCCEEDED(hr) && device != nullptr) {
+            hr = device->Activate(
+                __uuidof(ISpatialAudioClient), CLSCTX_INPROC_SERVER, nullptr,
+                reinterpret_cast<void**>(&spatialClient));
+        }
+        if (SUCCEEDED(hr) && spatialClient != nullptr) {
+            hr = spatialClient->GetMaxDynamicObjectCount(&endpointMaxDyn);
+        }
+
+        // Mandatory gate: activate Spatial Audio ONLY when GetMaxDynamicObjectCount() > 0
+        if (FAILED(hr) || spatialClient == nullptr || endpointMaxDyn == 0u) {
+            GlobalLogger().Log(
+                LogLevel::Info,
+                "Spatial Audio unavailable on default endpoint (hr=0x%08X, maxDynamic=%u); XAudio2 passthrough active",
+                static_cast<unsigned>(hr),
+                endpointMaxDyn);
+            SafeRelease(spatialClient);
+            SafeRelease(device);
+            streamActive_.store(false, std::memory_order_release);
+            activeMaxDynamic_.store(0u, std::memory_order_release);
+            activeStaticBedCount_.store(0u, std::memory_order_release);
+            owner_->SetSpatialActive(false);
+
+            HANDLE waitHandles[3] = {hStopEvent_, hRebuildEvent_, hMasteringChangeEvent_};
+            WaitForMultipleObjects(3, waitHandles, FALSE, 500u);
+            continue;
+        }
+
+        WAVEFORMATEX preferredFmt{};
+        if (!SelectPreferredMono48kFloatFormat(spatialClient, preferredFmt)) {
+            SafeRelease(spatialClient);
+            SafeRelease(device);
+            owner_->SetSpatialActive(false);
+            HANDLE waitHandles[3] = {hStopEvent_, hRebuildEvent_, hMasteringChangeEvent_};
+            WaitForMultipleObjects(3, waitHandles, FALSE, 500u);
+            continue;
+        }
+
+        // Compute static bed mapping from active MasteringVoice channel mask & count
+        uint32_t bedTypes[kMaxBedChannels] = {};
+        uint32_t bedCount = 0u;
+        AudioObjectType staticMask = AudioObjectType_None;
+        if (config_.mode == BridgeMode::Unified) {
+            const uint32_t mCh = masterChannels_.load(std::memory_order_acquire);
+            const uint32_t mMask = masterChannelMask_.load(std::memory_order_acquire);
+            bedCount = SpeakerMaskToSpatialBedOrder(mMask, mCh, config_.stereoBedMode, bedTypes);
+            for (uint32_t i = 0; i < bedCount; ++i) {
+                staticMask = static_cast<AudioObjectType>(
+                    static_cast<uint32_t>(staticMask) | bedTypes[i]);
+            }
+        }
+
+        const uint32_t requestedMaxDyn = std::min(endpointMaxDyn, config_.maxDynamicObjects);
+        std::atomic<int32_t> pendingBudgetChange{-1};
+        auto* streamNotify = new StreamBudgetNotify(&pendingBudgetChange, hSpatialEvent);
+
+        SpatialAudioObjectRenderStreamActivationParams params{};
+        params.ObjectFormat = &preferredFmt;
+        params.StaticObjectTypeMask = staticMask;
+        params.MinDynamicObjectCount = 0u; // succeeds even if another app holds dynamic objects
+        params.MaxDynamicObjectCount = requestedMaxDyn;
+        params.Category = AudioCategory_GameEffects;
+        params.EventHandle = hSpatialEvent;
+        params.NotifyObject = streamNotify;
+
+        PROPVARIANT pv{};
+        PropVariantInit(&pv);
+        pv.vt = VT_BLOB;
+        pv.blob.cbSize = sizeof(params);
+        pv.blob.pBlobData = reinterpret_cast<BYTE*>(&params);
+
+        ISpatialAudioObjectRenderStream* stream = nullptr;
+        hr = spatialClient->ActivateSpatialAudioStream(
+            &pv, __uuidof(ISpatialAudioObjectRenderStream), reinterpret_cast<void**>(&stream));
+
+        if (FAILED(hr) || stream == nullptr) {
+            GlobalLogger().Log(
+                LogLevel::Warn,
+                "ActivateSpatialAudioStream failed (hr=0x%08X); falling back to passthrough",
+                static_cast<unsigned>(hr));
+            streamNotify->Release();
+            SafeRelease(spatialClient);
+            SafeRelease(device);
+            owner_->SetSpatialActive(false);
+
+            HANDLE waitHandles[3] = {hStopEvent_, hRebuildEvent_, hMasteringChangeEvent_};
+            WaitForMultipleObjects(3, waitHandles, FALSE, 500u);
+            continue;
+        }
+
+        // Activate static bed objects ONCE per stream lifetime (never call SetEndOfStream while live)
+        std::vector<ISpatialAudioObject*> staticObjs;
+        staticObjs.reserve(bedCount);
+        bool staticOk = true;
+        for (uint32_t i = 0; i < bedCount; ++i) {
+            ISpatialAudioObject* obj = nullptr;
+            if (SUCCEEDED(stream->ActivateSpatialAudioObject(
+                    static_cast<AudioObjectType>(bedTypes[i]), &obj)) && obj != nullptr) {
+                staticObjs.push_back(obj);
+            } else {
+                staticOk = false;
+                break;
+            }
+        }
+
+        if (!staticOk || FAILED(stream->Start())) {
+            for (auto* obj : staticObjs) {
+                obj->Release();
+            }
+            staticObjs.clear();
+            SafeRelease(stream);
+            streamNotify->Release();
+            SafeRelease(spatialClient);
+            SafeRelease(device);
+            owner_->SetSpatialActive(false);
+
+            HANDLE waitHandles[3] = {hStopEvent_, hRebuildEvent_, hMasteringChangeEvent_};
+            WaitForMultipleObjects(3, waitHandles, FALSE, 500u);
+            continue;
+        }
+
+        uint32_t currentBudget = requestedMaxDyn;
+        fifo.Reset();
+        owner_->ApplyConfig(config_);
+        owner_->SetDynamicBudget(currentBudget);
+        owner_->SetSpatialActive(true);
+
+        streamActive_.store(true, std::memory_order_release);
+        activeMaxDynamic_.store(currentBudget, std::memory_order_release);
+        activeStaticBedCount_.store(static_cast<uint32_t>(staticObjs.size()), std::memory_order_release);
+
+        GlobalLogger().Log(
+            LogLevel::Info,
+            "Spatial %s Mode active: maxDynamic=%u, staticBedChannels=%u (mask=0x%08X), rate=%u Hz",
+            config_.mode == BridgeMode::Unified ? "Unified" : "Split",
+            currentBudget,
+            static_cast<unsigned>(staticObjs.size()),
+            static_cast<unsigned>(staticMask),
+            preferredFmt.nSamplesPerSec);
+
+        std::unordered_map<uint64_t, ISpatialAudioObject*> activeDynamic;
+        QuantumRingBuffer* ring = owner_->RingBuffer();
+
+        // Active streaming loop
+        while (!stopRequested_.load(std::memory_order_acquire) &&
+               masteringReady_.load(std::memory_order_acquire)) {
+            HANDLE waitHandles[4] = {
+                hSpatialEvent,
+                hStopEvent_,
+                hRebuildEvent_,
+                hMasteringChangeEvent_
+            };
+            const DWORD waitRes = WaitForMultipleObjects(4, waitHandles, FALSE, 50u);
+
+            PollHotkeyAndConfig(watcher, lastConfigPollMs, cfgRebuild, bypassToggled);
+            if (cfgRebuild || bypassToggled || !config_.enabled ||
+                userBypassed_.load(std::memory_order_acquire)) {
+                break;
+            }
+
+            if (waitRes == WAIT_OBJECT_0 + 1 || waitRes == WAIT_OBJECT_0 + 2 || waitRes == WAIT_OBJECT_0 + 3) {
+                break;
+            }
+
+            // Handle dynamic budget reductions from Windows Spatial Audio
+            const int32_t budgetNotification = pendingBudgetChange.exchange(-1, std::memory_order_acq_rel);
+            if (budgetNotification >= 0) {
+                const uint32_t newBudget = std::min(
+                    static_cast<uint32_t>(budgetNotification), config_.maxDynamicObjects);
+                currentBudget = newBudget;
+                activeMaxDynamic_.store(currentBudget, std::memory_order_release);
+                owner_->SetDynamicBudget(currentBudget);
+                if (currentBudget == 0u) {
+                    owner_->SetSpatialActive(false);
+                    break;
+                }
+            }
+
+            // Update dynamic cap if config.maxDynamicObjects changed live
+            const uint32_t desiredCap = std::min(endpointMaxDyn, config_.maxDynamicObjects);
+            if (desiredCap != currentBudget && budgetNotification < 0) {
+                currentBudget = desiredCap;
+                activeMaxDynamic_.store(currentBudget, std::memory_order_release);
+                owner_->SetDynamicBudget(currentBudget);
+            }
+
+            if (waitRes != WAIT_OBJECT_0) {
+                continue;
+            }
+
+            UINT32 availDyn = 0u;
+            UINT32 frameCount = 0u;
+            hr = stream->BeginUpdatingAudioObjects(&availDyn, &frameCount);
+            if (FAILED(hr)) {
+                if (hr == SPTLAUDCLNT_E_RESOURCES_INVALIDATED || hr == AUDCLNT_E_DEVICE_INVALIDATED) {
+                    GlobalLogger().Log(
+                        LogLevel::Info,
+                        "Spatial Audio endpoint/resources invalidated (hr=0x%08X); rebuilding stream",
+                        static_cast<unsigned>(hr));
+                } else {
+                    GlobalLogger().Log(
+                        LogLevel::Warn,
+                        "BeginUpdatingAudioObjects failed (hr=0x%08X); rebuilding stream",
+                        static_cast<unsigned>(hr));
+                }
+                break;
+            }
+
+            if (ring != nullptr && frameCount > 0u) {
+                fifo.Pull(*ring, frameCount, *pulledBlock);
+            } else {
+                pulledBlock->frameCount = std::min(frameCount, kMaxQuantumFrames);
+                pulledBlock->bedChannels = 0u;
+                pulledBlock->voiceCount = 0u;
+            }
+
+            const uint32_t pulledFrames = pulledBlock->frameCount;
+
+            // 1. Write static bed channels (activated once, never SetEndOfStream)
+            for (uint32_t ch = 0; ch < staticObjs.size(); ++ch) {
+                BYTE* buf = nullptr;
+                UINT32 bufBytes = 0u;
+                if (SUCCEEDED(staticObjs[ch]->GetBuffer(&buf, &bufBytes)) && buf != nullptr) {
+                    const uint32_t maxSamples = bufBytes / sizeof(float);
+                    const uint32_t copyN = std::min(pulledFrames, maxSamples);
+                    if (ch < pulledBlock->bedChannels && copyN > 0u) {
+                        std::memcpy(buf, pulledBlock->bed[ch], static_cast<size_t>(copyN) * sizeof(float));
+                    } else if (copyN > 0u) {
+                        std::memset(buf, 0, static_cast<size_t>(copyN) * sizeof(float));
+                    }
+                    if (maxSamples > copyN) {
+                        std::memset(
+                            buf + static_cast<size_t>(copyN) * sizeof(float),
+                            0,
+                            static_cast<size_t>(maxSamples - copyN) * sizeof(float));
+                    }
+                }
+            }
+
+            // 2. Retire missing, inactive, or over-budget dynamic objects
+            for (auto it = activeDynamic.begin(); it != activeDynamic.end(); ) {
+                ISpatialAudioObject* obj = it->second;
+                BOOL isActive = FALSE;
+                if (FAILED(obj->IsActive(&isActive)) || !isActive) {
+                    obj->Release();
+                    it = activeDynamic.erase(it);
+                    continue;
+                }
+
+                bool presentInBlock = false;
+                for (uint32_t v = 0; v < pulledBlock->voiceCount; ++v) {
+                    if (pulledBlock->voices[v].voiceId == it->first) {
+                        presentInBlock = true;
+                        break;
+                    }
+                }
+
+                if (!presentInBlock || activeDynamic.size() > currentBudget) {
+                    obj->SetEndOfStream(0u);
+                    obj->Release();
+                    it = activeDynamic.erase(it);
+                    continue;
+                }
+                ++it;
+            }
+
+            // 3. Update or activate dynamic objects for active voices
+            for (uint32_t v = 0; v < pulledBlock->voiceCount; ++v) {
+                const PulledVoiceBlock& vb = pulledBlock->voices[v];
+                if (vb.voiceId == 0u) {
+                    continue;
+                }
+
+                ISpatialAudioObject* obj = nullptr;
+                auto it = activeDynamic.find(vb.voiceId);
+                if (it != activeDynamic.end()) {
+                    obj = it->second;
+                } else {
+                    if (availDyn == 0u || activeDynamic.size() >= currentBudget) {
+                        continue;
+                    }
+                    if (SUCCEEDED(stream->ActivateSpatialAudioObject(AudioObjectType_Dynamic, &obj)) &&
+                        obj != nullptr) {
+                        activeDynamic[vb.voiceId] = obj;
+                        --availDyn;
+                    } else {
+                        continue;
+                    }
+                }
+
+                obj->SetPosition(vb.posRH.x, vb.posRH.y, vb.posRH.z);
+                obj->SetVolume(1.0f); // Smoothed linear gain is already applied in float32 PCM
+
+                BYTE* buf = nullptr;
+                UINT32 bufBytes = 0u;
+                if (SUCCEEDED(obj->GetBuffer(&buf, &bufBytes)) && buf != nullptr) {
+                    const uint32_t maxSamples = bufBytes / sizeof(float);
+                    const uint32_t copyN = std::min(pulledFrames, maxSamples);
+                    if (copyN > 0u) {
+                        std::memcpy(buf, vb.samples, static_cast<size_t>(copyN) * sizeof(float));
+                    }
+                    if (maxSamples > copyN) {
+                        std::memset(
+                            buf + static_cast<size_t>(copyN) * sizeof(float),
+                            0,
+                            static_cast<size_t>(maxSamples - copyN) * sizeof(float));
+                    }
+                }
+            }
+
+            hr = stream->EndUpdatingAudioObjects();
+            if (FAILED(hr)) {
+                GlobalLogger().Log(
+                    LogLevel::Warn,
+                    "EndUpdatingAudioObjects failed (hr=0x%08X); rebuilding stream",
+                    static_cast<unsigned>(hr));
+                break;
+            }
+            renderPasses_.fetch_add(1u, std::memory_order_relaxed);
+        }
+
+        // Clean stream teardown
+        streamActive_.store(false, std::memory_order_release);
+        activeMaxDynamic_.store(0u, std::memory_order_release);
+        activeStaticBedCount_.store(0u, std::memory_order_release);
+        owner_->SetSpatialActive(false);
+
+        for (auto& kv : activeDynamic) {
+            if (kv.second != nullptr) {
+                kv.second->Release();
+            }
+        }
+        activeDynamic.clear();
+
+        for (auto* obj : staticObjs) {
+            if (obj != nullptr) {
+                obj->Release();
+            }
+        }
+        staticObjs.clear();
+
+        stream->Stop();
+        SafeRelease(stream);
+        streamNotify->Release();
+        SafeRelease(spatialClient);
+        SafeRelease(device);
+        fifo.Reset();
+
+        if (!masteringReady_.load(std::memory_order_acquire) && hMasteringPausedEvent_ != nullptr) {
+            SetEvent(hMasteringPausedEvent_);
+        }
+    }
+
+    if (hSpatialEvent != nullptr) {
+        CloseHandle(hSpatialEvent);
+    }
+    if (enumerator != nullptr && deviceMonitor != nullptr) {
+        enumerator->UnregisterEndpointNotificationCallback(deviceMonitor);
+    }
+    SafeRelease(deviceMonitor);
+    SafeRelease(enumerator);
+
+    if (hMmcss != nullptr) {
+        AvRevertMmThreadCharacteristics(hMmcss);
+    }
+    if (SUCCEEDED(comHr)) {
+        CoUninitialize();
+    }
+}
+
+} // namespace fo4_spatial

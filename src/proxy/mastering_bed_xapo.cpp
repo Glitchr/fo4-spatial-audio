@@ -1,0 +1,99 @@
+#include "proxy/mastering_bed_xapo.h"
+
+#include <algorithm>
+#include <cstring>
+
+namespace fo4_spatial {
+
+MasteringBedXAPO::MasteringBedXAPO(QuantumStagingContext* staging) noexcept
+    : DualIidXapoBase(kClsidMasteringBedXapo, L"FO4MasteringBedXAPO"),
+      staging_(staging) {}
+
+void MasteringBedXAPO::Reset() {
+    for (uint32_t ch = 0; ch < kMaxBedChannels; ++ch) {
+        resamplers_[ch].Reset();
+    }
+}
+
+void MasteringBedXAPO::OnLocked(uint32_t channels, uint32_t sampleRate, uint32_t) noexcept {
+    observedChannels_.store(channels, std::memory_order_release);
+    observedSampleRate_.store(sampleRate, std::memory_order_release);
+    for (uint32_t ch = 0; ch < kMaxBedChannels; ++ch) {
+        resamplers_[ch].Configure(sampleRate, kSpatialSampleRate);
+    }
+}
+
+void STDMETHODCALLTYPE MasteringBedXAPO::Process(
+    UINT32 InputProcessParameterCount,
+    const XAPO_PROCESS_BUFFER_PARAMETERS_27* pInputProcessParameters,
+    UINT32 OutputProcessParameterCount,
+    XAPO_PROCESS_BUFFER_PARAMETERS_27* pOutputProcessParameters,
+    BOOL IsEnabled) {
+    if (InputProcessParameterCount == 0u || OutputProcessParameterCount == 0u ||
+        pInputProcessParameters == nullptr || pOutputProcessParameters == nullptr) {
+        return;
+    }
+
+    const XAPO_PROCESS_BUFFER_PARAMETERS_27& inParam = pInputProcessParameters[0];
+    XAPO_PROCESS_BUFFER_PARAMETERS_27& outParam = pOutputProcessParameters[0];
+
+    outParam.ValidFrameCount = inParam.ValidFrameCount;
+
+    if (!IsEnabled || staging_ == nullptr || !staging_->IsUnifiedMuteActive()) {
+        // Bypass or Split Mode: leave XAudio2 output untouched
+        outParam.BufferFlags = inParam.BufferFlags;
+        return;
+    }
+
+    const uint32_t totalCh = LockedChannels();
+    const uint32_t bedCh = std::min(totalCh, kMaxBedChannels);
+    const uint32_t inFrames = std::min(inParam.ValidFrameCount, kMaxQuantumFrames);
+    QuantumPacket* pkt = staging_->ActivePacket();
+
+    if (inParam.BufferFlags == XAPO_BUFFER_SILENT_27 ||
+        inParam.pBuffer == nullptr ||
+        inFrames == 0u ||
+        bedCh == 0u) {
+        if (pkt != nullptr && bedCh > 0u) {
+            const uint32_t outFrames = (inFrames > 0u)
+                ? std::min(inFrames, kMaxQuantumFrames)
+                : pkt->frameCount;
+            pkt->bedChannels = bedCh;
+            pkt->frameCount = outFrames;
+            for (uint32_t ch = 0; ch < bedCh; ++ch) {
+                std::memset(pkt->bed[ch], 0, static_cast<size_t>(outFrames) * sizeof(float));
+            }
+        }
+        outParam.BufferFlags = XAPO_BUFFER_SILENT_27;
+        return;
+    }
+
+    const auto* interleaved = static_cast<const float*>(inParam.pBuffer);
+
+    if (pkt != nullptr) {
+        uint32_t outFrames = 0u;
+        for (uint32_t ch = 0; ch < bedCh; ++ch) {
+            for (uint32_t i = 0; i < inFrames; ++i) {
+                scratchIn_[i] = interleaved[i * totalCh + ch];
+            }
+            const uint32_t produced = resamplers_[ch].Process(
+                scratchIn_, inFrames, pkt->bed[ch], kMaxQuantumFrames);
+            if (ch == 0u || produced < outFrames) {
+                outFrames = produced;
+            }
+        }
+        pkt->bedChannels = bedCh;
+        pkt->frameCount = std::min(outFrames, kMaxQuantumFrames);
+    }
+
+    // Mute XAudio2's hardware output cleanly in Unified Spatial Mode
+    if (outParam.pBuffer != nullptr) {
+        std::memset(
+            outParam.pBuffer,
+            0,
+            static_cast<size_t>(inParam.ValidFrameCount) * static_cast<size_t>(totalCh) * sizeof(float));
+    }
+    outParam.BufferFlags = XAPO_BUFFER_SILENT_27;
+}
+
+} // namespace fo4_spatial

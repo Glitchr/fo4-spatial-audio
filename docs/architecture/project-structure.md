@@ -16,7 +16,7 @@ Repository layout and file placement rules for `fo4-spatial-audio`. Related: [ST
 ```text
 fo4-spatial-audio/
 ├── AGENTS.md                       # Always-loaded agent hub (laws + Domains index)
-├── CMakeLists.txt                  # C++20 MSVC x64 /MT /W4 /WX build & CTest targets
+├── CMakeLists.txt                  # C++20 MSVC x64 /MT /W4 /WX build (spatial_core, x3daudio1_7, unit_tests)
 ├── README.md                       # Human entry point and status pointer
 ├── .gitignore                      # Ignores build outputs, IDE files, logs, .agents/memory
 ├── .agents/                        # Installed agent-tenets kit, config, and hooks
@@ -25,8 +25,9 @@ fo4-spatial-audio/
 ├── src/
 │   ├── core/                       # Pure C++20 math, correlation, SVF, resampler, SPSC queue, submix graph
 │   ├── config/                     # Plain INI + MCM parser, ConfigWatcher, SessionLogger
-│   └── proxy/                      # x3daudio17_abi.h (Phase 2 adds XAudio2.7 wrappers, XAPOs, IAT hook)
-├── tests/                          # Zero-dependency C++20 unit test runner and Phase 1 suites
+│   ├── proxy/                      # x3daudio1_7.dll proxy, XAudio2.7 ABI wrappers, XAPOs, IAT hook
+│   └── spatial/                    # ISpatialAudioClient render engine & IMMNotificationClient device monitor
+├── tests/                          # Zero-dependency C++20 unit & live XAudio2_7 / DTS:X test suite
 └── docs/
     ├── STATUS.md                   # Current phase, milestone table, verified hardware baseline
     ├── agents/
@@ -37,6 +38,8 @@ fo4-spatial-audio/
     │   ├── README.md               # Spoke index
     │   ├── project-structure.md    # This document
     │   ├── audio-dsp-and-graph.md  # Core math, DSP, lock-free queue, and submix graph
+    │   ├── x3daudio-proxy.md       # Proxy DLL, XAudio2.7 COM wrappers, XAPOs, and IAT hook
+    │   ├── spatial-render-engine.md # Spatial Audio render thread, static bed, hot-swap, hotkey
     │   └── config-and-packaging.md # INI parser, hot-reload watcher, and logger
     └── superpowers/
         ├── specs/                  # Approved design specs
@@ -50,12 +53,12 @@ fo4-spatial-audio/
 | Build configuration | [CMakeLists.txt](../../CMakeLists.txt) | C++20, MSVC x64, static CRT (`/MT`), `/W4 /WX` |
 | Core DSP / math / ring buffer / graph | `src/core/` | Pure C++20, zero game dependencies, unit-tested offline |
 | Config, hot-reload, session logging | `src/config/` | Plain INI + MCM typed keys, mtime watcher, logger |
-| XAudio2.7 COM wrapper & X3DAudio proxy | `src/proxy/` | `x3daudio17_abi.h` now; proxy DLL & wrappers in Phase 2 |
-| Spatial Audio render engine | src/spatial (planned Phase 2) | `ISpatialAudioClient` stream, hot-swap, hotkey |
-| Unit tests & hardware harness | `tests/` | Offline unit suite now; live hardware harness in Phase 3 |
+| XAudio2.7 COM wrapper & X3DAudio proxy | `src/proxy/` | `x3daudio1_7.dll` proxy, packed 2.7 ABI wrappers, XAPOs, IAT hook |
+| Spatial Audio render engine | `src/spatial/` | `ISpatialAudioClient` render thread, `IMMNotificationClient`, hotkey |
+| Unit tests & hardware harness | `tests/` | Offline + live `XAudio2_7`/DTS:X tests now; `hw_harness` in Phase 3 |
 | Optional Fallout 4 MCM UI files | packaging/mcm (planned Phase 3) | Pure JSON + INI (`config.json`, `settings.ini`), zero `.esp` |
 
 ## Gotchas
 
 - Never create `CLAUDE.md` or `CLAUDE.local.md`; both suppress Claude Code's native `AGENTS.md` loading.
-- Update this file's `covers:` globs and tree as Phase 2 and Phase 3 directories are added.
+- Update this file's `covers:` globs and tree once `packaging/mcm` and `hw_harness` are added in Phase 3.

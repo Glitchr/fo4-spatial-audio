@@ -2,7 +2,7 @@
 
 > Single source of truth for where `fo4-spatial-audio` is right now. Update this file at the end of every phase or milestone so any new session can resume without re-discovering state.
 
-**Current Phase:** Ready to implement Phase 2 (Phase 1 core DSP, graph, queue, and config shipped with 40/40 passing unit tests and zero `/W4 /WX` warnings)
+**Current Phase:** Ready to implement Phase 3 (Phase 2 proxy DLL `x3daudio1_7.dll`, XAudio2.7 COM wrappers, XAPOs, IAT hook, and live DTS Headphone:X Spatial Audio render engine shipped with 53/53 passing tests and zero `/W4 /WX` warnings)
 **Last Updated:** 2026-12-30
 
 ## Milestones
@@ -11,9 +11,9 @@
 | --- | --- | --- |
 | **Phase 0: Research & Design** | Windows 11 SDK + live DTS Headphone:X / `XAudio2_7.dll` / `X3DAudio1_7.dll` / `Addictol.dll` probes; adversarial design spec review (3 rounds, CLEARED) | **Done** ([design spec](superpowers/specs/2026-12-29-x3daudio-spatial-bridge-design.md)) |
 | **Repo Setup (`agent-tenets`)** | Git init, `AGENTS.md` hub, `docs/STATUS.md`, `docs/architecture/`, `docs/agents/plan-review.md`, `.agents/kit/` hooks & guards | **Done** (`check exit=0`) |
-| **Phase 1: Core Math, DSP, Graph & Unit Tests** | CMake + C++20 project scaffold, LH-to-RH coordinate transform, L1 dry gain (live `X3DAudio1_7.dll` `< 0.01 dB` parity), correlation matcher, 2x oversampled SVF/1-pole filter, rational stateful resampler, lock-free SPSC quantum ring + sample FIFO + seqlock, control-thread submix graph + overflow hysteresis, INI parser + watcher + logger | **Done** (40/40 tests passing, `/W4 /WX` clean) |
-| **Phase 2: Proxy DLL (Split-Stream & Core Unified Engine)** | `x3daudio1_7.dll` exports, host IAT `CoCreateInstance` hook, `WrappedIXAudio2` (full 2.7 ABI), `SpatialTapXAPO` + `MasteringBedXAPO` (`IID_IXAPO_27` + `IID_IXAPO`), `ISpatialAudioObjectRenderStream` engine & `IMMNotificationClient` | **Pending** |
-| **Phase 3: Hardware Harness, MCM Addon & Live FO4 Verification** | Standalone live DTS:X + `XAudio2_7` harness, optional zero-ESP Fallout 4 MCM JSON/INI addon, remaining architecture spokes, in-game Fallout 4 + Addictol verification | **Pending** |
+| **Phase 1: Core Math, DSP, Graph & Unit Tests** | CMake + C++20 scaffold, LH-to-RH coordinate transform, live `X3DAudio1_7.dll` `< 0.01 dB` L1 parity, correlation matcher, 2x SVF/1-pole filter, rational stateful resampler, lock-free SPSC quantum ring + FIFO + seqlock, control-thread submix graph + overflow hysteresis, INI parser + watcher + logger | **Done** (`e3009de`, 40/40 tests passing) |
+| **Phase 2: Proxy DLL & Spatial Audio Render Engine** | Exact packed XAudio2.7 COM ABI, `DualIidXapoBase` (`IID_IXAPO_27` + `IID_IXAPO_28`), `SpatialTapXAPO` + `MasteringBedXAPO`, `WrappedIXAudio2` & voice wrappers (Addictol `Swap` safe), pure in-memory IAT hook, 2-export `x3daudio1_7.dll` (`/MT`), dedicated `ISpatialAudioObjectRenderStream` engine + `IMMNotificationClient` + `Shift+F11` toggle + 500 ms INI hot-reload | **Done** (53/53 tests passing incl. live DTS:X + `XAudio2_7.dll`, `/W4 /WX` clean) |
+| **Phase 3: Hardware Harness, MCM Addon & Live FO4 Verification** | Standalone live DTS:X + `XAudio2_7` harness (`hw_harness.exe`), optional zero-ESP Fallout 4 MCM JSON/INI addon (`packaging/mcm`), in-game Fallout 4 + Addictol verification | **Pending** |
 
 ## Live Hardware Baseline (Verified 2026-12-29)
 
@@ -26,5 +26,5 @@
 
 - [audio-dsp-and-graph.md](architecture/audio-dsp-and-graph.md) (Phase 1 — live)
 - [config-and-packaging.md](architecture/config-and-packaging.md) (Phase 1 — live; MCM packaging added in Phase 3)
-- `docs/architecture/x3daudio-proxy.md` (planned Phase 2)
-- `docs/architecture/spatial-render-engine.md` (planned Phase 2)
+- [x3daudio-proxy.md](architecture/x3daudio-proxy.md) (Phase 2 — live)
+- [spatial-render-engine.md](architecture/spatial-render-engine.md) (Phase 2 — live)
