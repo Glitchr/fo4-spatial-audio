@@ -308,4 +308,12 @@ uint32_t SpeakerMaskToSpatialBedOrder(
     return count;
 }
 
+float ComputeStaticBedLimiterCeiling(uint32_t bedChannels) noexcept {
+    if (bedChannels <= 2u) {
+        return 0.90f;
+    }
+    const float scaled = 1.10f * std::sqrt(2.0f / static_cast<float>(bedChannels));
+    return std::clamp(scaled, 0.50f, 0.90f);
+}
+
 } // namespace fo4_spatial

@@ -1,4 +1,5 @@
 #include "test_framework.h"
+#include "core/bed_limiter.h"
 #include "core/math_spatial.h"
 #include "proxy/x3daudio17_abi.h"
 
@@ -6,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <vector>
 
 using namespace fo4_spatial;
 
@@ -235,6 +237,101 @@ TEST_CASE(MathSpatial_SpeakerMaskToSpatialBedOrder) {
     REQUIRE_EQ(out[5], kAudioObjectTypeBackRight);
     REQUIRE_EQ(out[6], kAudioObjectTypeSideLeft);
     REQUIRE_EQ(out[7], kAudioObjectTypeSideRight);
+}
+
+TEST_CASE(MathSpatial_ComputeStaticBedLimiterCeiling) {
+    // 2ch stereo bed allows up to 0.90; multi-channel surround beds scale ceiling by
+    // sqrt(2 / bedChannels) so binauralized peaks stay safely below DTS:X / Atmos 0.985 brickwall
+    // while leaving normal audio (< ceiling) at exact 1.0 unity loudness.
+    REQUIRE_NEAR(ComputeStaticBedLimiterCeiling(0), 0.90f, 1e-5f);
+    REQUIRE_NEAR(ComputeStaticBedLimiterCeiling(1), 0.90f, 1e-5f);
+    REQUIRE_NEAR(ComputeStaticBedLimiterCeiling(2), 0.90f, 1e-5f);
+    REQUIRE_NEAR(ComputeStaticBedLimiterCeiling(6), 1.10f * std::sqrt(2.0f / 6.0f), 1e-5f);
+    REQUIRE_NEAR(ComputeStaticBedLimiterCeiling(8), 0.55f, 1e-5f);
+    REQUIRE(ComputeStaticBedLimiterCeiling(2) > ComputeStaticBedLimiterCeiling(6));
+    REQUIRE(ComputeStaticBedLimiterCeiling(6) > ComputeStaticBedLimiterCeiling(8));
+}
+
+TEST_CASE(BedLimiter_UnityPassthroughBelowCeiling) {
+    StaticBedLimiter limiter;
+    limiter.Configure(8u, 0.55f, 48000u);
+
+    constexpr uint32_t kTotal = 960;
+    float chBufs[kMaxBedChannels][kTotal] = {};
+    float* ptrs[kMaxBedChannels] = {};
+    for (uint32_t c = 0; c < 8u; ++c) {
+        ptrs[c] = chBufs[c];
+        for (uint32_t i = 0; i < kTotal; ++i) {
+            // 0.35 peak is well below 0.55 ceiling -> must pass at exact 1.0x gain!
+            chBufs[c][i] = 0.35f * std::sinf(2.0f * 3.14159265f * 440.0f * static_cast<float>(i) / 48000.0f);
+        }
+    }
+
+    limiter.ProcessInPlace(ptrs, 8u, kTotal);
+
+    const uint32_t lat = limiter.LatencyFrames();
+    REQUIRE(lat > 0u && lat <= 64u);
+    for (uint32_t i = lat + 10u; i < kTotal; ++i) {
+        const float expected = 0.35f * std::sinf(2.0f * 3.14159265f * 440.0f * static_cast<float>(i - lat) / 48000.0f);
+        REQUIRE_NEAR(chBufs[0][i], expected, 1e-5f);
+        REQUIRE_NEAR(chBufs[5][i], expected, 1e-5f);
+    }
+}
+
+TEST_CASE(BedLimiter_ZeroOvershootLinkedChannelsAndSmoothRelease) {
+    StaticBedLimiter limiter;
+    const float ceiling = 0.55f;
+    limiter.Configure(8u, ceiling, 48000u);
+
+    // 14400 frames = 300 ms: quiet (0.20), sharp 1.40 gunshot transient at frame 480..960,
+    // then steady 0.20 tail so we can verify smooth release back to unity gain!
+    constexpr uint32_t kTotal = 14400;
+    std::vector<std::vector<float>> bufs(8, std::vector<float>(kTotal, 0.0f));
+    float* ptrs[kMaxBedChannels] = {};
+    for (uint32_t c = 0; c < 8u; ++c) {
+        ptrs[c] = bufs[c].data();
+    }
+    for (uint32_t i = 0; i < kTotal; ++i) {
+        float base = 0.20f;
+        if (i >= 480u && i < 960u) {
+            base = 1.40f; // extreme FO4 live gunshot peak
+        }
+        bufs[0][i] = base;         // FL = 1.0x
+        bufs[1][i] = base * 0.5f;  // FR = 0.5x (check linked ratio preservation!)
+        bufs[4][i] = -base * 0.5f; // BL = -0.5x
+    }
+
+    // Process in realistic 480-frame (10 ms) Spatial Audio quanta
+    for (uint32_t offset = 0; offset < kTotal; offset += 480u) {
+        float* qPtrs[kMaxBedChannels] = {};
+        for (uint32_t c = 0; c < 8u; ++c) {
+            qPtrs[c] = bufs[c].data() + offset;
+        }
+        limiter.ProcessInPlace(qPtrs, 8u, 480u);
+    }
+
+    const uint32_t lat = limiter.LatencyFrames();
+    float maxObserved = 0.0f;
+    for (uint32_t i = 0; i < kTotal; ++i) {
+        for (uint32_t c = 0; c < 8u; ++c) {
+            REQUIRE(std::isfinite(bufs[c][i]));
+            const float a = std::fabs(bufs[c][i]);
+            if (a > maxObserved) maxObserved = a;
+        }
+        // Linked gain preserves exact inter-channel ratio on every active sample
+        if (i >= lat && std::fabs(bufs[0][i]) > 1e-4f) {
+            REQUIRE_NEAR(bufs[1][i] / bufs[0][i], 0.5f, 1e-4f);
+            REQUIRE_NEAR(bufs[4][i] / bufs[0][i], -0.5f, 1e-4f);
+        }
+    }
+    // Zero overshoot above ceiling
+    REQUIRE(maxObserved <= ceiling + 1e-4f);
+    // Transient still hits full ceiling (loud and punchy, not over-attenuated!)
+    REQUIRE(maxObserved >= ceiling - 0.02f);
+
+    // After 250 ms recovery tail, gain returns cleanly to ~1.0x (0.20 input -> >= 0.195 output)
+    REQUIRE(bufs[0][kTotal - 1] >= 0.195f);
+    REQUIRE(bufs[0][kTotal - 1] <= 0.201f);
 }
 
 TEST_CASE(MathSpatial_LiveX3DAudio17L1ParityAndLfePreserve) {

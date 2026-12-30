@@ -1,6 +1,7 @@
 #include "spatial/spatial_engine.h"
 #include "spatial/device_monitor.h"
 #include "config/logger.h"
+#include "core/bed_limiter.h"
 #include "core/math_spatial.h"
 
 #include <audioclient.h>
@@ -449,6 +450,11 @@ void SpatialEngine::RenderThreadMain() {
         }
 
         std::vector<ISpatialAudioObject*> staticObjs(bedCount, nullptr);
+        const float bedCeiling = ComputeStaticBedLimiterCeiling(bedCount);
+        StaticBedLimiter bedLimiter;
+        if (bedCount > 0u) {
+            bedLimiter.Configure(bedCount, bedCeiling, preferredFmt.nSamplesPerSec);
+        }
 
         uint32_t currentBudget = requestedMaxDyn;
         fifo.Reset();
@@ -462,11 +468,12 @@ void SpatialEngine::RenderThreadMain() {
 
         GlobalLogger().Log(
             LogLevel::Info,
-            "Spatial %s Mode active: maxDynamic=%u, staticBedChannels=%u (mask=0x%08X), rate=%u Hz",
+            "Spatial %s Mode active: maxDynamic=%u, staticBedChannels=%u (mask=0x%08X, bedCeiling=%.2f), rate=%u Hz",
             config_.mode == BridgeMode::Unified ? "Unified" : "Split",
             currentBudget,
             bedCount,
             static_cast<unsigned>(staticMask),
+            bedCeiling,
             preferredFmt.nSamplesPerSec);
 
         std::unordered_map<uint64_t, ISpatialAudioObject*> activeDynamic;
@@ -547,7 +554,21 @@ void SpatialEngine::RenderThreadMain() {
 
             const uint32_t pulledFrames = pulledBlock->frameCount;
 
-            // 1. Activate (once) and write static bed channels inside Begin/EndUpdatingAudioObjects
+            // 1. Run channel-linked 1 ms look-ahead limiter on static bed before writing to Spatial Audio
+            if (!staticObjs.empty() && pulledFrames > 0u) {
+                const uint32_t activeBedCh = std::min(
+                    static_cast<uint32_t>(staticObjs.size()), kMaxBedChannels);
+                float* bedPtrs[kMaxBedChannels] = {};
+                for (uint32_t ch = 0; ch < activeBedCh; ++ch) {
+                    if (ch >= pulledBlock->bedChannels) {
+                        std::memset(pulledBlock->bed[ch], 0, static_cast<size_t>(pulledFrames) * sizeof(float));
+                    }
+                    bedPtrs[ch] = pulledBlock->bed[ch];
+                }
+                bedLimiter.ProcessInPlace(bedPtrs, activeBedCh, pulledFrames);
+            }
+
+            // 2. Activate (once) and write static bed channels inside Begin/EndUpdatingAudioObjects
             for (uint32_t ch = 0; ch < staticObjs.size(); ++ch) {
                 if (staticObjs[ch] != nullptr) {
                     BOOL isActive = FALSE;
@@ -573,7 +594,7 @@ void SpatialEngine::RenderThreadMain() {
                     staticBufOk_.fetch_add(1u, std::memory_order_relaxed);
                     const uint32_t maxSamples = bufBytes / sizeof(float);
                     const uint32_t copyN = std::min(pulledFrames, maxSamples);
-                    if (ch < pulledBlock->bedChannels && copyN > 0u) {
+                    if (ch < kMaxBedChannels && copyN > 0u) {
                         std::memcpy(buf, pulledBlock->bed[ch], static_cast<size_t>(copyN) * sizeof(float));
                         float pk = 0.0f;
                         for (uint32_t i = 0; i < copyN; ++i) {

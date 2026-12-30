@@ -31,6 +31,7 @@ if(MSVC)
 endif()
 
 add_library(spatial_core STATIC
+    src/core/bed_limiter.cpp
     src/core/math_spatial.cpp
     src/core/correlation.cpp
     src/core/filter_svf.cpp

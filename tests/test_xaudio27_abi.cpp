@@ -914,7 +914,7 @@ TEST_CASE(WrappedXAudio2_UnpromotedStereoSourceReaches8ChMasteringBed) {
     SpatialEngineStats endStats{};
     for (int i = 0; i < 40; ++i) {
         endStats = engine.GetStats();
-        if (endStats.maxBedPeakMilli >= 100u && endStats.staticBufOk >= 16u) {
+        if (endStats.maxBedPeakMilli >= 75u && endStats.staticBufOk >= 16u) {
             break;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -927,8 +927,138 @@ TEST_CASE(WrappedXAudio2_UnpromotedStereoSourceReaches8ChMasteringBed) {
     engine.Stop();
     xa2->Release();
 
+    // Unscaled peak is 0.5 * 0.5578 = 0.2789 (279 milli), which is below the 8-ch
+    // limiter ceiling (0.55 / 550 milli) -> must pass at full 1.0x unity loudness (~279 milli)!
     REQUIRE_EQ(endStats.staticBedChannels, 8u);
-    REQUIRE(endStats.maxBedPeakMilli >= 100u);
+    REQUIRE(endStats.maxBedPeakMilli >= 220u);
+    REQUIRE(endStats.maxBedPeakMilli <= 320u);
     REQUIRE(endStats.staticBufOk >= 16u);
     REQUIRE_EQ(endStats.staticBufFail, 0ull);
+}
+
+TEST_CASE(SpatialEngine_8ChBedLimiterCapsLoudTransientAtCeiling) {
+    ScopedComInit com;
+    WrappedIXAudio2* xa2 = CreateLiveWrappedXAudio2();
+
+    BridgeConfig cfg{};
+    cfg.mode = BridgeMode::Unified;
+    cfg.stereoBedMode = StereoBedMode::Stereo;
+    cfg.maxDynamicObjects = 128;
+
+    SpatialEngine engine(xa2, cfg);
+    xa2->SetLifecycleSink(&engine);
+    engine.Start();
+
+    IXAudio2MasteringVoice27* master = nullptr;
+    REQUIRE(SUCCEEDED(xa2->CreateMasteringVoice(&master, 8, 48000, 0, 0, nullptr)));
+
+    for (int i = 0; i < 60 && !engine.GetStats().streamActive; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    REQUIRE(engine.GetStats().streamActive);
+
+    WAVEFORMATEX srcFmt = MakeFloatFmt(2, 48000);
+    IXAudio2SourceVoice27* src = nullptr;
+    REQUIRE(SUCCEEDED(xa2->CreateSourceVoice(&src, &srcFmt, 0, 2.0f, nullptr, nullptr, nullptr)));
+
+    float dryMat[16] = {
+        1.0f, 0.0f,  0.0f, 1.0f,
+        0.0f, 0.0f,  0.0f, 0.0f,
+        0.5f, 0.0f,  0.0f, 0.5f,
+        0.5f, 0.0f,  0.0f, 0.5f,
+    };
+    REQUIRE(SUCCEEDED(src->SetOutputMatrix(master, 2, 8, dryMat, 0)));
+
+    // Submit 200 ms of 1.40 peak loud burst (matching live FO4 gunshot peak)
+    constexpr uint32_t kFrames = 9600;
+    std::vector<float> pcm(kFrames * 2);
+    for (uint32_t i = 0; i < kFrames; ++i) {
+        const float s = 1.40f * std::sinf(2.0f * 3.14159265f * 440.0f * static_cast<float>(i) / 48000.0f);
+        pcm[i * 2] = s;
+        pcm[i * 2 + 1] = s;
+    }
+    XAUDIO2_BUFFER_27 buf{};
+    buf.AudioBytes = static_cast<UINT32>(pcm.size() * sizeof(float));
+    buf.pAudioData = reinterpret_cast<const BYTE*>(pcm.data());
+    REQUIRE(SUCCEEDED(src->SubmitSourceBuffer(&buf)));
+    REQUIRE(SUCCEEDED(src->Start(0, 0)));
+
+    SpatialEngineStats endStats{};
+    for (int i = 0; i < 40; ++i) {
+        endStats = engine.GetStats();
+        if (endStats.maxBedPeakMilli >= 450u && endStats.staticBufOk >= 16u) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    src->DestroyVoice();
+    master->DestroyVoice();
+    xa2->SetLifecycleSink(nullptr);
+    engine.Stop();
+    xa2->Release();
+
+    // 1.40 transient must be cleanly capped at 8-ch ceiling (~550 milli), never passing 1400 milli
+    REQUIRE_EQ(endStats.staticBedChannels, 8u);
+    REQUIRE(endStats.maxBedPeakMilli >= 480u);
+    REQUIRE(endStats.maxBedPeakMilli <= 580u);
+}
+
+TEST_CASE(SpatialEngine_2ChStereoBedStaysUnityGain) {
+    ScopedComInit com;
+    WrappedIXAudio2* xa2 = CreateLiveWrappedXAudio2();
+
+    BridgeConfig cfg{};
+    cfg.mode = BridgeMode::Unified;
+    cfg.stereoBedMode = StereoBedMode::Stereo;
+    cfg.maxDynamicObjects = 128;
+
+    SpatialEngine engine(xa2, cfg);
+    xa2->SetLifecycleSink(&engine);
+    engine.Start();
+
+    IXAudio2MasteringVoice27* master = nullptr;
+    REQUIRE(SUCCEEDED(xa2->CreateMasteringVoice(&master, 2, 48000, 0, 0, nullptr)));
+
+    for (int i = 0; i < 60 && !engine.GetStats().streamActive; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    REQUIRE(engine.GetStats().streamActive);
+
+    WAVEFORMATEX srcFmt = MakeFloatFmt(2, 48000);
+    IXAudio2SourceVoice27* src = nullptr;
+    REQUIRE(SUCCEEDED(xa2->CreateSourceVoice(&src, &srcFmt, 0, 2.0f, nullptr, nullptr, nullptr)));
+
+    constexpr uint32_t kFrames = 9600;
+    std::vector<float> pcm(kFrames * 2);
+    for (uint32_t i = 0; i < kFrames; ++i) {
+        const float s = 0.5f * std::sinf(2.0f * 3.14159265f * 440.0f * static_cast<float>(i) / 48000.0f);
+        pcm[i * 2] = s;
+        pcm[i * 2 + 1] = s;
+    }
+    XAUDIO2_BUFFER_27 buf{};
+    buf.AudioBytes = static_cast<UINT32>(pcm.size() * sizeof(float));
+    buf.pAudioData = reinterpret_cast<const BYTE*>(pcm.data());
+    REQUIRE(SUCCEEDED(src->SubmitSourceBuffer(&buf)));
+    REQUIRE(SUCCEEDED(src->Start(0, 0)));
+
+    SpatialEngineStats endStats{};
+    for (int i = 0; i < 40; ++i) {
+        endStats = engine.GetStats();
+        if (endStats.maxBedPeakMilli >= 400u && endStats.staticBufOk >= 8u) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    src->DestroyVoice();
+    master->DestroyVoice();
+    xa2->SetLifecycleSink(nullptr);
+    engine.Stop();
+    xa2->Release();
+
+    // 2-ch stereo bed must NOT be attenuated (unity scale 1.0 -> ~500 milli peak)
+    REQUIRE_EQ(endStats.staticBedChannels, 2u);
+    REQUIRE(endStats.maxBedPeakMilli >= 450u);
+    REQUIRE(endStats.maxBedPeakMilli <= 550u);
 }

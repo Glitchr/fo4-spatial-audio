@@ -61,4 +61,9 @@ uint32_t SpeakerMaskToSpatialBedOrder(
     StereoBedMode stereoBedMode,
     uint32_t outAudioObjectTypes[kMaxBedChannels]) noexcept;
 
+// Peak ceiling for the static bed look-ahead limiter so binauralized surround beds
+// stay cleanly below DTS:X / Atmos / Windows Sonic's internal brickwall (~0.985)
+// while leaving normal audio (< ceiling) at exact 1.0 unity loudness.
+float ComputeStaticBedLimiterCeiling(uint32_t bedChannels) noexcept;
+
 } // namespace fo4_spatial

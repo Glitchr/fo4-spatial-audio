@@ -47,6 +47,8 @@ bool SessionLogger::Open(
         return false;
     }
     file_ = f;
+    bytesWritten_ = 0u;
+    capReached_ = false;
     return true;
 }
 
@@ -57,6 +59,8 @@ void SessionLogger::Close() noexcept {
         std::fclose(file_);
         file_ = nullptr;
     }
+    bytesWritten_ = 0u;
+    capReached_ = false;
 }
 
 void SessionLogger::SetLevel(LogLevel level) noexcept {
@@ -65,6 +69,14 @@ void SessionLogger::SetLevel(LogLevel level) noexcept {
 
 LogLevel SessionLogger::Level() const noexcept {
     return level_.load(std::memory_order_relaxed);
+}
+
+void SessionLogger::SetMaxBytes(size_t maxBytes) noexcept {
+    maxBytes_.store(maxBytes, std::memory_order_relaxed);
+}
+
+size_t SessionLogger::MaxBytes() const noexcept {
+    return maxBytes_.load(std::memory_order_relaxed);
 }
 
 void SessionLogger::Log(LogLevel level, const char* fmt, ...) noexcept {
@@ -86,10 +98,24 @@ void SessionLogger::Log(LogLevel level, const char* fmt, ...) noexcept {
     GetLocalTime(&st);
 
     std::lock_guard<std::mutex> lock(mutex_);
-    if (file_ == nullptr) {
+    if (file_ == nullptr || capReached_) {
         return;
     }
-    std::fprintf(
+    const size_t limit = maxBytes_.load(std::memory_order_relaxed);
+    if (limit > 0u && bytesWritten_ >= limit) {
+        std::fprintf(
+            file_,
+            "[%02u:%02u:%02u.%03u] [WARN] Log size limit (%zu bytes) reached; further messages suppressed for this session.\n",
+            static_cast<unsigned>(st.wHour),
+            static_cast<unsigned>(st.wMinute),
+            static_cast<unsigned>(st.wSecond),
+            static_cast<unsigned>(st.wMilliseconds),
+            limit);
+        std::fflush(file_);
+        capReached_ = true;
+        return;
+    }
+    const int written = std::fprintf(
         file_,
         "[%02u:%02u:%02u.%03u] [%s] %s\n",
         static_cast<unsigned>(st.wHour),
@@ -98,6 +124,9 @@ void SessionLogger::Log(LogLevel level, const char* fmt, ...) noexcept {
         static_cast<unsigned>(st.wMilliseconds),
         LevelTag(level),
         msgBuf);
+    if (written > 0) {
+        bytesWritten_ += static_cast<size_t>(written);
+    }
     std::fflush(file_);
 }
 

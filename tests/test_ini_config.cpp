@@ -236,6 +236,28 @@ TEST_CASE(IniConfig_ResolveLogPathAndSessionLoggerFallback) {
     REQUIRE(content.find("hello spatial 128") != std::string::npos);
 }
 
+TEST_CASE(IniConfig_SessionLoggerEnforcesHardSizeCap) {
+    ScopedTempDir tmp(L"logger_cap");
+    fs::path logPath = tmp.dir / L"x3daudio1_7_spatial.log";
+
+    SessionLogger logger;
+    REQUIRE_EQ(logger.MaxBytes(), static_cast<size_t>(1024u * 1024u));
+    logger.SetMaxBytes(256u);
+    REQUIRE(logger.Open(logPath.wstring(), LogLevel::Info));
+
+    for (int i = 0; i < 50; ++i) {
+        logger.Log(LogLevel::Warn, "driver-error-loop-message-%02d-padding-padding-padding", i);
+    }
+    logger.Close();
+
+    std::ifstream ifs(logPath, std::ios::binary);
+    std::string content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    REQUIRE(content.find("driver-error-loop-message-00") != std::string::npos);
+    REQUIRE(content.find("driver-error-loop-message-49") == std::string::npos);
+    REQUIRE(content.find("Log size limit") != std::string::npos);
+    REQUIRE(content.size() < 512u);
+}
+
 TEST_CASE(IniConfig_CommittedMcmDefaultSettingsIniMatchesExactDefaults) {
     fs::path mcmDefaults = fs::path(FO4_SOURCE_DIR) /
         "packaging" / "mcm" / "MCM" / "Config" / "SpatialAudioBridge" / "settings.ini";
