@@ -12,42 +12,42 @@
       "id": "bEnabled:General",
       "text": "Enable Spatial Audio Bridge",
       "type": "switcher",
-      "help": "Master toggle for routing 3D audio to Windows Spatial Sound (DTS Headphone:X, Dolby Atmos, Windows Sonic). Applies live.",
+      "help": "Recommended: On. Routes Fallout 4 3D sounds to Windows Spatial Sound (DTS:X, Dolby Atmos, or Windows Sonic). Turn Off to return to vanilla audio live, or press Shift+F11 anytime.",
       "valueOptions": {
         "sourceType": "ModSettingBool"
       }
     },
     {
       "id": "iMode:General",
-      "text": "Routing Mode",
+      "text": "Audio Routing Mode",
       "type": "stepper",
-      "help": "Unified renders 3D dynamic objects and the 2D/reverb bed through one synchronized Spatial Audio stream. Split leaves 2D/reverb on XAudio2 (diagnostic fallback).",
+      "help": "Recommended: Unified. Keeps 3D sounds, music, UI, and reverb synced in one Spatial Audio stream. Only use Split for troubleshooting if 2D menu or music audio behaves strangely.",
       "valueOptions": {
         "options": [
           "Unified (Recommended)",
-          "Split"
+          "Split (Troubleshooting)"
         ],
         "sourceType": "ModSettingInt"
       }
     },
     {
       "id": "iStereoBedMode:General",
-      "text": "2.0 Static Bed Routing",
+      "text": "Music & UI Sound Style (2.0 Only)",
       "type": "stepper",
-      "help": "Controls how stereo 2D UI, music, and reverb are routed in Unified mode: head-locked stereo or virtualized front speakers.",
+      "help": "Recommended: Direct Stereo. Keeps 2D music and UI crisp in your headphones without room reverb. Virtual Front Speakers places stereo 2D audio in front of you like speakers. Ignored on 5.1/7.1 setups.",
       "valueOptions": {
         "options": [
-          "Head-Locked Stereo",
-          "Virtualized Front Speakers"
+          "Direct Stereo (Recommended)",
+          "Virtual Front Speakers"
         ],
         "sourceType": "ModSettingInt"
       }
     },
     {
       "id": "iMaxDynamicObjects:General",
-      "text": "Max Dynamic 3D Objects",
+      "text": "Max 3D Sound Objects",
       "type": "slider",
-      "help": "Maximum concurrent dynamic spatial objects (clamped to endpoint capability, up to 128 on DTS Headphone:X).",
+      "help": "Recommended: 128. How many simultaneous 3D sounds get pinpoint spatial positioning (automatically capped to what your provider supports). Lower only if you hear audio crackle in huge firefights.",
       "valueOptions": {
         "min": 16,
         "max": 128,
@@ -57,9 +57,9 @@
     },
     {
       "id": "fDistanceScale:General",
-      "text": "Distance Scale Override",
+      "text": "3D Distance Scale (0 = Auto)",
       "type": "slider",
-      "help": "0.00 auto-derives meters from X3DAudioInitialize SpeedOfSound (recommended). Non-zero values override world-unit-to-meter scaling.",
+      "help": "Recommended: 0.00 (Auto). Automatically converts Fallout 4 distances to real-world meters. Leave at 0.00 unless sounds feel too close or too far; lower shrinks distance, higher pushes sounds farther out.",
       "valueOptions": {
         "min": 0.0,
         "max": 2.0,
@@ -69,23 +69,23 @@
     },
     {
       "id": "iStereoEmitterMode:General",
-      "text": "Stereo 3D Emitter Handling",
+      "text": "3D Stereo Sounds (Guns, Generators)",
       "type": "stepper",
-      "help": "How 2-channel 3D sounds are spatialized: downmix to 1 object, split to 2 objects using channel azimuths, or keep in static bed.",
+      "help": "Recommended: Single 3D Point. Controls 2-channel 3D world sounds. Single 3D Point merges L/R into one pinpoint source. Wide Stereo Pair splits L/R into two 3D points (wider, uses 2 slots). Keep in 2D Bed skips 3D height for them.",
       "valueOptions": {
         "options": [
-          "Downmix",
-          "Split Stereo",
-          "Static Bed"
+          "Single 3D Point (Recommended)",
+          "Wide Stereo Pair (2 Points)",
+          "Keep in 2D Surround Bed"
         ],
         "sourceType": "ModSettingInt"
       }
     },
     {
       "id": "bBypassEffectSubmixes:General",
-      "text": "Promote Voices Through Audible FX Submixes",
+      "text": "Spatialize Radio & Helmet FX",
       "type": "switcher",
-      "help": "Off (recommended) keeps 3D voices routed through custom EQ/helmet/radio DSP submixes in the static bed so those effects stay audible. Reverb sends are always preserved.",
+      "help": "Recommended: Off. Keeps sounds with special in-game filters (like Pip-Boy radio or Power Armor voice effects) on the surround bed so those filters stay intact. Turning On adds 3D height but may bypass their special filter.",
       "valueOptions": {
         "sourceType": "ModSettingBool"
       }
@@ -96,15 +96,15 @@
     },
     {
       "id": "iLogLevel:Logging",
-      "text": "Session Log Level",
+      "text": "Log Detail Level",
       "type": "stepper",
-      "help": "Verbosity written to x3daudio1_7_spatial.log.",
+      "help": "Recommended: Info (or Off once everything works). Writes startup status and Shift+F11 stats to x3daudio1_7_spatial.log (overwritten each launch, capped at 1 MB). Use Debug only when reporting a bug.",
       "valueOptions": {
         "options": [
           "Off",
-          "Error",
-          "Warn",
-          "Info",
+          "Errors Only",
+          "Warnings",
+          "Info (Recommended)",
           "Debug"
         ],
         "sourceType": "ModSettingInt"

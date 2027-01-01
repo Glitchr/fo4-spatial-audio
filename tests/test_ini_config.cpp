@@ -318,3 +318,34 @@ TEST_CASE(IniConfig_CommittedRootTemplateIniMatchesExactDefaults) {
     REQUIRE(cfg.toggleHotkeyShift == expected.toggleHotkeyShift);
     REQUIRE(cfg.logLevel == expected.logLevel);
 }
+
+TEST_CASE(IniConfig_CommittedMcmConfigJsonHasPlainEnglishRecommendedGuidance) {
+    fs::path mcmJson = fs::path(FO4_SOURCE_DIR) /
+        "packaging" / "mcm" / "MCM" / "Config" / "SpatialAudioBridge" / "config.json";
+    REQUIRE(fs::exists(mcmJson));
+
+    std::ifstream ifs(mcmJson);
+    std::string content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+
+    // Must remain zero-ESP and include all 8 MCM controls
+    REQUIRE(content.find("\"pluginRequirements\": []") != std::string::npos);
+    const char* requiredIds[] = {
+        "bEnabled:General",
+        "iMode:General",
+        "iStereoBedMode:General",
+        "iMaxDynamicObjects:General",
+        "fDistanceScale:General",
+        "iStereoEmitterMode:General",
+        "bBypassEffectSubmixes:General",
+        "iLogLevel:Logging",
+    };
+    for (const char* id : requiredIds) {
+        REQUIRE(content.find(id) != std::string::npos);
+    }
+
+    // Plain-English user tooltips: no raw API jargon, explicit Recommended guidance
+    REQUIRE(content.find("X3DAudioInitialize") == std::string::npos);
+    REQUIRE(content.find("channel azimuths") == std::string::npos);
+    REQUIRE(content.find("Single 3D Point (Recommended)") != std::string::npos);
+    REQUIRE(content.find("Direct Stereo (Recommended)") != std::string::npos);
+}
