@@ -1,0 +1,7 @@
+<fomod>
+    <Name>Spatial Audio Bridge (DTS:X / Dolby Atmos / Windows Sonic)</Name>
+    <Author>Suspectaque (Glitchr)</Author>
+    <Version>1.0.1</Version>
+    <Website>https://www.nexusmods.com/fallout4/mods/113674</Website>
+    <Description>Bridges Fallout 4's XAudio2_7 / X3DAudio1_7 3D audio engine directly to Windows Spatial Sound (DTS Headphone:X, Dolby Atmos, Windows Sonic) with an optional zero-ESP MCM settings menu.</Description>
+</fomod>

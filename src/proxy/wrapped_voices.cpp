@@ -33,10 +33,12 @@ void STDMETHODCALLTYPE WrappedMasteringVoice::GetVoiceDetails(XAUDIO2_VOICE_DETA
 }
 
 HRESULT STDMETHODCALLTYPE WrappedMasteringVoice::SetOutputVoices(const XAUDIO2_VOICE_SENDS_27* pSendList) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     return realVoice_->SetOutputVoices(pSendList);
 }
 
 HRESULT STDMETHODCALLTYPE WrappedMasteringVoice::SetEffectChain(const XAUDIO2_EFFECT_CHAIN_27* pEffectChain) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     const bool newHasGameEffects =
         (pEffectChain != nullptr && pEffectChain->EffectCount > 0u && pEffectChain->pEffectDescriptors != nullptr);
     if (bedXapo_ != nullptr && !newHasGameEffects && !hasGameEffects_) {
@@ -61,6 +63,7 @@ HRESULT STDMETHODCALLTYPE WrappedMasteringVoice::SetEffectChain(const XAUDIO2_EF
 }
 
 HRESULT STDMETHODCALLTYPE WrappedMasteringVoice::EnableEffect(UINT32 EffectIndex, UINT32 OperationSet) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     const HRESULT hr = realVoice_->EnableEffect(EffectIndex, OperationSet);
     if (SUCCEEDED(hr) && owner_ != nullptr) {
         std::lock_guard<std::mutex> lock(owner_->RegistryMutex());
@@ -72,6 +75,7 @@ HRESULT STDMETHODCALLTYPE WrappedMasteringVoice::EnableEffect(UINT32 EffectIndex
 }
 
 HRESULT STDMETHODCALLTYPE WrappedMasteringVoice::DisableEffect(UINT32 EffectIndex, UINT32 OperationSet) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     const HRESULT hr = realVoice_->DisableEffect(EffectIndex, OperationSet);
     if (SUCCEEDED(hr) && owner_ != nullptr) {
         std::lock_guard<std::mutex> lock(owner_->RegistryMutex());
@@ -88,6 +92,7 @@ void STDMETHODCALLTYPE WrappedMasteringVoice::GetEffectState(UINT32 EffectIndex,
 
 HRESULT STDMETHODCALLTYPE WrappedMasteringVoice::SetEffectParameters(
     UINT32 EffectIndex, const void* pParameters, UINT32 ParametersByteSize, UINT32 OperationSet) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     return realVoice_->SetEffectParameters(EffectIndex, pParameters, ParametersByteSize, OperationSet);
 }
 
@@ -98,6 +103,7 @@ HRESULT STDMETHODCALLTYPE WrappedMasteringVoice::GetEffectParameters(
 
 HRESULT STDMETHODCALLTYPE WrappedMasteringVoice::SetFilterParameters(
     const XAUDIO2_FILTER_PARAMETERS_27* pParameters, UINT32 OperationSet) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     return realVoice_->SetFilterParameters(pParameters, OperationSet);
 }
 
@@ -107,6 +113,7 @@ void STDMETHODCALLTYPE WrappedMasteringVoice::GetFilterParameters(XAUDIO2_FILTER
 
 HRESULT STDMETHODCALLTYPE WrappedMasteringVoice::SetOutputFilterParameters(
     IXAudio2Voice27* pDestinationVoice, const XAUDIO2_FILTER_PARAMETERS_27* pParameters, UINT32 OperationSet) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     return realVoice_->SetOutputFilterParameters(
         owner_->UnwrapVoice(pDestinationVoice), pParameters, OperationSet);
 }
@@ -117,6 +124,7 @@ void STDMETHODCALLTYPE WrappedMasteringVoice::GetOutputFilterParameters(
 }
 
 HRESULT STDMETHODCALLTYPE WrappedMasteringVoice::SetVolume(float Volume, UINT32 OperationSet) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     const HRESULT hr = realVoice_->SetVolume(Volume, OperationSet);
     if (SUCCEEDED(hr) && owner_ != nullptr) {
         std::lock_guard<std::mutex> lock(owner_->RegistryMutex());
@@ -133,6 +141,7 @@ void STDMETHODCALLTYPE WrappedMasteringVoice::GetVolume(float* pVolume) {
 
 HRESULT STDMETHODCALLTYPE WrappedMasteringVoice::SetChannelVolumes(
     UINT32 Channels, const float* pVolumes, UINT32 OperationSet) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     const HRESULT hr = realVoice_->SetChannelVolumes(Channels, pVolumes, OperationSet);
     if (SUCCEEDED(hr) && pVolumes != nullptr && Channels > 0u && owner_ != nullptr) {
         std::lock_guard<std::mutex> lock(owner_->RegistryMutex());
@@ -151,6 +160,7 @@ void STDMETHODCALLTYPE WrappedMasteringVoice::GetChannelVolumes(UINT32 Channels,
 HRESULT STDMETHODCALLTYPE WrappedMasteringVoice::SetOutputMatrix(
     IXAudio2Voice27* pDestinationVoice, UINT32 SourceChannels, UINT32 DestinationChannels,
     const float* pLevelMatrix, UINT32 OperationSet) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     return realVoice_->SetOutputMatrix(
         owner_->UnwrapVoice(pDestinationVoice), SourceChannels, DestinationChannels, pLevelMatrix, OperationSet);
 }
@@ -203,6 +213,7 @@ void STDMETHODCALLTYPE WrappedSubmixVoice::GetVoiceDetails(XAUDIO2_VOICE_DETAILS
 }
 
 HRESULT STDMETHODCALLTYPE WrappedSubmixVoice::SetOutputVoices(const XAUDIO2_VOICE_SENDS_27* pSendList) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     std::vector<XAUDIO2_SEND_DESCRIPTOR_27> realSends;
     XAUDIO2_VOICE_SENDS_27 realList{};
     std::vector<SendDescriptor> graphSends;
@@ -224,6 +235,7 @@ HRESULT STDMETHODCALLTYPE WrappedSubmixVoice::SetOutputVoices(const XAUDIO2_VOIC
 }
 
 HRESULT STDMETHODCALLTYPE WrappedSubmixVoice::SetEffectChain(const XAUDIO2_EFFECT_CHAIN_27* pEffectChain) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     const HRESULT hr = realVoice_->SetEffectChain(pEffectChain);
     if (SUCCEEDED(hr) && owner_ != nullptr) {
         std::lock_guard<std::mutex> lock(owner_->RegistryMutex());
@@ -235,6 +247,7 @@ HRESULT STDMETHODCALLTYPE WrappedSubmixVoice::SetEffectChain(const XAUDIO2_EFFEC
 }
 
 HRESULT STDMETHODCALLTYPE WrappedSubmixVoice::EnableEffect(UINT32 EffectIndex, UINT32 OperationSet) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     const HRESULT hr = realVoice_->EnableEffect(EffectIndex, OperationSet);
     if (SUCCEEDED(hr) && owner_ != nullptr) {
         std::lock_guard<std::mutex> lock(owner_->RegistryMutex());
@@ -246,6 +259,7 @@ HRESULT STDMETHODCALLTYPE WrappedSubmixVoice::EnableEffect(UINT32 EffectIndex, U
 }
 
 HRESULT STDMETHODCALLTYPE WrappedSubmixVoice::DisableEffect(UINT32 EffectIndex, UINT32 OperationSet) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     const HRESULT hr = realVoice_->DisableEffect(EffectIndex, OperationSet);
     if (SUCCEEDED(hr) && owner_ != nullptr) {
         std::lock_guard<std::mutex> lock(owner_->RegistryMutex());
@@ -262,6 +276,7 @@ void STDMETHODCALLTYPE WrappedSubmixVoice::GetEffectState(UINT32 EffectIndex, BO
 
 HRESULT STDMETHODCALLTYPE WrappedSubmixVoice::SetEffectParameters(
     UINT32 EffectIndex, const void* pParameters, UINT32 ParametersByteSize, UINT32 OperationSet) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     return realVoice_->SetEffectParameters(EffectIndex, pParameters, ParametersByteSize, OperationSet);
 }
 
@@ -272,6 +287,7 @@ HRESULT STDMETHODCALLTYPE WrappedSubmixVoice::GetEffectParameters(
 
 HRESULT STDMETHODCALLTYPE WrappedSubmixVoice::SetFilterParameters(
     const XAUDIO2_FILTER_PARAMETERS_27* pParameters, UINT32 OperationSet) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     return realVoice_->SetFilterParameters(pParameters, OperationSet);
 }
 
@@ -281,6 +297,7 @@ void STDMETHODCALLTYPE WrappedSubmixVoice::GetFilterParameters(XAUDIO2_FILTER_PA
 
 HRESULT STDMETHODCALLTYPE WrappedSubmixVoice::SetOutputFilterParameters(
     IXAudio2Voice27* pDestinationVoice, const XAUDIO2_FILTER_PARAMETERS_27* pParameters, UINT32 OperationSet) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     return realVoice_->SetOutputFilterParameters(
         owner_->UnwrapVoice(pDestinationVoice), pParameters, OperationSet);
 }
@@ -291,6 +308,7 @@ void STDMETHODCALLTYPE WrappedSubmixVoice::GetOutputFilterParameters(
 }
 
 HRESULT STDMETHODCALLTYPE WrappedSubmixVoice::SetVolume(float Volume, UINT32 OperationSet) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     const HRESULT hr = realVoice_->SetVolume(Volume, OperationSet);
     if (SUCCEEDED(hr) && owner_ != nullptr) {
         std::lock_guard<std::mutex> lock(owner_->RegistryMutex());
@@ -307,6 +325,7 @@ void STDMETHODCALLTYPE WrappedSubmixVoice::GetVolume(float* pVolume) {
 
 HRESULT STDMETHODCALLTYPE WrappedSubmixVoice::SetChannelVolumes(
     UINT32 Channels, const float* pVolumes, UINT32 OperationSet) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     const HRESULT hr = realVoice_->SetChannelVolumes(Channels, pVolumes, OperationSet);
     if (SUCCEEDED(hr) && pVolumes != nullptr && Channels > 0u && owner_ != nullptr) {
         std::lock_guard<std::mutex> lock(owner_->RegistryMutex());
@@ -325,6 +344,7 @@ void STDMETHODCALLTYPE WrappedSubmixVoice::GetChannelVolumes(UINT32 Channels, fl
 HRESULT STDMETHODCALLTYPE WrappedSubmixVoice::SetOutputMatrix(
     IXAudio2Voice27* pDestinationVoice, UINT32 SourceChannels, UINT32 DestinationChannels,
     const float* pLevelMatrix, UINT32 OperationSet) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     IXAudio2Voice27* realDest = owner_->UnwrapVoice(pDestinationVoice);
     const HRESULT hr = realVoice_->SetOutputMatrix(
         realDest, SourceChannels, DestinationChannels, pLevelMatrix, OperationSet);
@@ -407,6 +427,7 @@ void STDMETHODCALLTYPE WrappedSourceVoice::GetVoiceDetails(XAUDIO2_VOICE_DETAILS
 }
 
 HRESULT STDMETHODCALLTYPE WrappedSourceVoice::SetOutputVoices(const XAUDIO2_VOICE_SENDS_27* pSendList) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     std::vector<XAUDIO2_SEND_DESCRIPTOR_27> realSends;
     XAUDIO2_VOICE_SENDS_27 realList{};
     std::vector<SendDescriptor> graphSends;
@@ -447,6 +468,7 @@ HRESULT STDMETHODCALLTYPE WrappedSourceVoice::SetOutputVoices(const XAUDIO2_VOIC
 }
 
 HRESULT STDMETHODCALLTYPE WrappedSourceVoice::SetEffectChain(const XAUDIO2_EFFECT_CHAIN_27* pEffectChain) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     if (tapXapo_ == nullptr) {
         return realVoice_->SetEffectChain(pEffectChain);
     }
@@ -529,10 +551,12 @@ HRESULT STDMETHODCALLTYPE WrappedSourceVoice::SetEffectChain(const XAUDIO2_EFFEC
 }
 
 HRESULT STDMETHODCALLTYPE WrappedSourceVoice::EnableEffect(UINT32 EffectIndex, UINT32 OperationSet) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     return realVoice_->EnableEffect(EffectIndex, OperationSet);
 }
 
 HRESULT STDMETHODCALLTYPE WrappedSourceVoice::DisableEffect(UINT32 EffectIndex, UINT32 OperationSet) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     return realVoice_->DisableEffect(EffectIndex, OperationSet);
 }
 
@@ -542,6 +566,7 @@ void STDMETHODCALLTYPE WrappedSourceVoice::GetEffectState(UINT32 EffectIndex, BO
 
 HRESULT STDMETHODCALLTYPE WrappedSourceVoice::SetEffectParameters(
     UINT32 EffectIndex, const void* pParameters, UINT32 ParametersByteSize, UINT32 OperationSet) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     return realVoice_->SetEffectParameters(EffectIndex, pParameters, ParametersByteSize, OperationSet);
 }
 
@@ -552,6 +577,7 @@ HRESULT STDMETHODCALLTYPE WrappedSourceVoice::GetEffectParameters(
 
 HRESULT STDMETHODCALLTYPE WrappedSourceVoice::SetFilterParameters(
     const XAUDIO2_FILTER_PARAMETERS_27* pParameters, UINT32 OperationSet) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     if (owner_ != nullptr && pParameters != nullptr) {
         owner_->RecordVoiceFilterCall();
     }
@@ -564,6 +590,7 @@ void STDMETHODCALLTYPE WrappedSourceVoice::GetFilterParameters(XAUDIO2_FILTER_PA
 
 HRESULT STDMETHODCALLTYPE WrappedSourceVoice::SetOutputFilterParameters(
     IXAudio2Voice27* pDestinationVoice, const XAUDIO2_FILTER_PARAMETERS_27* pParameters, UINT32 OperationSet) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     IXAudio2Voice27* realDest = owner_->UnwrapVoice(pDestinationVoice);
     const HRESULT hr = realVoice_->SetOutputFilterParameters(realDest, pParameters, OperationSet);
     if (SUCCEEDED(hr) && pParameters != nullptr && owner_ != nullptr) {
@@ -589,6 +616,7 @@ void STDMETHODCALLTYPE WrappedSourceVoice::GetOutputFilterParameters(
 }
 
 HRESULT STDMETHODCALLTYPE WrappedSourceVoice::SetVolume(float Volume, UINT32 OperationSet) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     const HRESULT hr = realVoice_->SetVolume(Volume, OperationSet);
     if (SUCCEEDED(hr) && owner_ != nullptr) {
         std::lock_guard<std::mutex> lock(owner_->RegistryMutex());
@@ -605,6 +633,7 @@ void STDMETHODCALLTYPE WrappedSourceVoice::GetVolume(float* pVolume) {
 
 HRESULT STDMETHODCALLTYPE WrappedSourceVoice::SetChannelVolumes(
     UINT32 Channels, const float* pVolumes, UINT32 OperationSet) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     const HRESULT hr = realVoice_->SetChannelVolumes(Channels, pVolumes, OperationSet);
     if (SUCCEEDED(hr) && pVolumes != nullptr && Channels > 0u && owner_ != nullptr) {
         std::lock_guard<std::mutex> lock(owner_->RegistryMutex());
@@ -626,6 +655,7 @@ HRESULT STDMETHODCALLTYPE WrappedSourceVoice::SetOutputMatrix(
     UINT32 DestinationChannels,
     const float* pLevelMatrix,
     UINT32 OperationSet) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     IXAudio2Voice27* realDest = owner_->UnwrapVoice(pDestinationVoice);
     if (pLevelMatrix == nullptr || SourceChannels == 0u || DestinationChannels == 0u ||
         owner_ == nullptr || tapXapo_ == nullptr) {
@@ -729,27 +759,33 @@ void STDMETHODCALLTYPE WrappedSourceVoice::DestroyVoice() {
 }
 
 HRESULT STDMETHODCALLTYPE WrappedSourceVoice::Start(UINT32 Flags, UINT32 OperationSet) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     return realVoice_->Start(Flags, OperationSet);
 }
 
 HRESULT STDMETHODCALLTYPE WrappedSourceVoice::Stop(UINT32 Flags, UINT32 OperationSet) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     return realVoice_->Stop(Flags, OperationSet);
 }
 
 HRESULT STDMETHODCALLTYPE WrappedSourceVoice::SubmitSourceBuffer(
     const XAUDIO2_BUFFER_27* pBuffer, const XAUDIO2_BUFFER_WMA_27* pBufferWMA) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     return realVoice_->SubmitSourceBuffer(pBuffer, pBufferWMA);
 }
 
 HRESULT STDMETHODCALLTYPE WrappedSourceVoice::FlushSourceBuffers() {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     return realVoice_->FlushSourceBuffers();
 }
 
 HRESULT STDMETHODCALLTYPE WrappedSourceVoice::Discontinuity() {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     return realVoice_->Discontinuity();
 }
 
 HRESULT STDMETHODCALLTYPE WrappedSourceVoice::ExitLoop(UINT32 OperationSet) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     return realVoice_->ExitLoop(OperationSet);
 }
 
@@ -758,6 +794,7 @@ void STDMETHODCALLTYPE WrappedSourceVoice::GetState(XAUDIO2_VOICE_STATE_27* pVoi
 }
 
 HRESULT STDMETHODCALLTYPE WrappedSourceVoice::SetFrequencyRatio(float Ratio, UINT32 OperationSet) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     return realVoice_->SetFrequencyRatio(Ratio, OperationSet);
 }
 
@@ -766,6 +803,7 @@ void STDMETHODCALLTYPE WrappedSourceVoice::GetFrequencyRatio(float* pRatio) {
 }
 
 HRESULT STDMETHODCALLTYPE WrappedSourceVoice::SetSourceSampleRate(UINT32 NewSourceSampleRate) {
+    if (owner_ != nullptr && owner_->IsEngineInvalidated()) { return S_OK; }
     return realVoice_->SetSourceSampleRate(NewSourceSampleRate);
 }
 

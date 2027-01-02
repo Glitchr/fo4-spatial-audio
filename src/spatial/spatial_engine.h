@@ -26,6 +26,7 @@ struct SpatialEngineStats {
     uint64_t staticBufFail = 0;
     uint32_t maxBedPeakMilli = 0;
     uint32_t maxDynPeakMilli = 0;
+    uint64_t streamActivations = 0;
 };
 
 // Dedicated Spatial Audio render engine running on its own COINIT_MULTITHREADED
@@ -49,6 +50,10 @@ public:
     void SetDistanceScaleCallback(DistanceScaleCallback cb);
     void Start();
     void Stop();
+    void Supersede() noexcept;
+    bool IsSuperseded() const noexcept {
+        return superseded_.load(std::memory_order_acquire);
+    }
 
     // ISpatialLifecycleSink
     void OnMasteringVoiceCreated(uint32_t channels, uint32_t sampleRate, uint32_t channelMask) noexcept override;
@@ -76,6 +81,7 @@ private:
     bool prevHotkeyDown_ = false;
 
     std::atomic<bool> stopRequested_{false};
+    std::atomic<bool> superseded_{false};
     std::atomic<bool> masteringReady_{false};
     std::atomic<uint32_t> masterChannels_{2};
     std::atomic<uint32_t> masterSampleRate_{48000};
@@ -91,6 +97,7 @@ private:
     std::atomic<uint64_t> dynBufFail_{0};
     std::atomic<uint32_t> maxBedPeakMilli_{0};
     std::atomic<uint32_t> maxDynPeakMilli_{0};
+    std::atomic<uint64_t> streamActivations_{0};
     std::atomic<uint64_t> underrunCount_{0};
     std::atomic<uint64_t> slippedFrames_{0};
     std::atomic<uint32_t> maxDynActive_{0};

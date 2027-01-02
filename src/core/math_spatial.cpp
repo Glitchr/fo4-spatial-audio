@@ -308,6 +308,22 @@ uint32_t SpeakerMaskToSpatialBedOrder(
     return count;
 }
 
+uint32_t ResolveFallbackStaticBedTypes(
+    uint32_t bedChannels,
+    uint32_t inOutAudioObjectTypes[kMaxBedChannels]) noexcept {
+    if (inOutAudioObjectTypes == nullptr) {
+        return 0u;
+    }
+    if (bedChannels == 2u &&
+        inOutAudioObjectTypes[0] == kAudioObjectTypeStereoLeft &&
+        inOutAudioObjectTypes[1] == kAudioObjectTypeStereoRight) {
+        inOutAudioObjectTypes[0] = kAudioObjectTypeFrontLeft;
+        inOutAudioObjectTypes[1] = kAudioObjectTypeFrontRight;
+        return 2u;
+    }
+    return 0u;
+}
+
 float ComputeStaticBedLimiterCeiling(uint32_t bedChannels) noexcept {
     if (bedChannels <= 2u) {
         return 0.90f;

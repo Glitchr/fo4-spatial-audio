@@ -349,3 +349,20 @@ TEST_CASE(IniConfig_CommittedMcmConfigJsonHasPlainEnglishRecommendedGuidance) {
     REQUIRE(content.find("Single 3D Point (Recommended)") != std::string::npos);
     REQUIRE(content.find("Direct Stereo (Recommended)") != std::string::npos);
 }
+
+TEST_CASE(Packaging_AllInOneFomodXmlCoversMo2RootBuilderVortexAndMcm) {
+    const fs::path infoXml = fs::path(FO4_SOURCE_DIR) / "packaging" / "fomod" / "info.xml";
+    const fs::path moduleXml = fs::path(FO4_SOURCE_DIR) / "packaging" / "fomod" / "ModuleConfig.xml";
+    REQUIRE(fs::exists(infoXml));
+    REQUIRE(fs::exists(moduleXml));
+
+    std::ifstream ifs(moduleXml);
+    std::string content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+
+    // Must cover MO2 Root Builder (Root/ destination), Vortex Engine Injector (root + Data/MCM), and MCM option
+    REQUIRE(content.find("destination=\"Root\"") != std::string::npos);
+    REQUIRE(content.find("destination=\"Data\\MCM\"") != std::string::npos);
+    REQUIRE(content.find("destination=\"MCM\"") != std::string::npos);
+    REQUIRE(content.find("Engine Injector") != std::string::npos);
+    REQUIRE(content.find("Root Builder") != std::string::npos);
+}

@@ -1062,3 +1062,183 @@ TEST_CASE(SpatialEngine_2ChStereoBedStaysUnityGain) {
     REQUIRE(endStats.maxBedPeakMilli >= 450u);
     REQUIRE(endStats.maxBedPeakMilli <= 550u);
 }
+
+TEST_CASE(MasteringBedXapo_ChunksHighSampleRateQuantaAbove1024Frames) {
+    QuantumStagingContext staging;
+    auto pkt = std::make_unique<QuantumPacket>();
+    pkt->ResetForQuantum(480, 2);
+    staging.SetSpatialCaptureEnabled(true);
+    staging.SetUnifiedMuteActive(true);
+    staging.SetActivePacketForTest(pkt.get());
+
+    auto* bed = new MasteringBedXAPO(&staging);
+    // 192 kHz stereo DAC -> 10 ms XAudio2 quantum is 1920 input frames (> kMaxQuantumFrames=1024)
+    WAVEFORMATEX fmt = MakeFloatFmt(2, 192000);
+    XAPO_LOCKFORPROCESS_PARAMETERS_27 lp{&fmt, 1920};
+    REQUIRE(SUCCEEDED(bed->LockForProcess(1, &lp, 1, &lp)));
+
+    std::vector<float> buf(1920 * 2, 0.5f);
+    XAPO_PROCESS_BUFFER_PARAMETERS_27 inParam{buf.data(), XAPO_BUFFER_VALID_27, 1920};
+    XAPO_PROCESS_BUFFER_PARAMETERS_27 outParam{buf.data(), XAPO_BUFFER_VALID_27, 0};
+    bed->Process(1, &inParam, 1, &outParam, TRUE);
+
+    // 1920 frames at 192 kHz resampled 4:1 to 48 kHz must yield all ~480 frames (not truncated to 256!)
+    REQUIRE_EQ(pkt->bedChannels, 2u);
+    REQUIRE(pkt->frameCount >= 478u && pkt->frameCount <= 482u);
+    REQUIRE_NEAR(pkt->bed[0][pkt->frameCount - 1u], 0.5f, 0.02f);
+    REQUIRE_NEAR(pkt->bed[1][pkt->frameCount - 1u], 0.5f, 0.02f);
+    // Output must still be muted in Unified mode
+    REQUIRE_EQ(outParam.BufferFlags, XAPO_BUFFER_SILENT_27);
+
+    bed->UnlockForProcess();
+    bed->Release();
+}
+
+TEST_CASE(WrappedXAudio2_SplitBedFallbackUnmutesMasteringWhileKeepingSpatialActive) {
+    ScopedComInit com;
+    WrappedIXAudio2* xa2 = CreateLiveWrappedXAudio2();
+
+    IXAudio2MasteringVoice27* master = nullptr;
+    REQUIRE(SUCCEEDED(xa2->CreateMasteringVoice(&master, 2, 48000, 0, 0, nullptr)));
+
+    xa2->SetSpatialActive(true, /*allowUnifiedBedMute=*/false);
+    REQUIRE(xa2->IsSpatialActive());
+    REQUIRE(xa2->Staging()->IsSpatialCaptureEnabled());
+    REQUIRE(!xa2->Staging()->IsUnifiedMuteActive());
+
+    xa2->SetSpatialActive(true, /*allowUnifiedBedMute=*/true);
+    REQUIRE(xa2->Staging()->IsUnifiedMuteActive());
+
+    xa2->SetSpatialActive(false);
+    REQUIRE(!xa2->IsSpatialActive());
+    REQUIRE(!xa2->Staging()->IsUnifiedMuteActive());
+
+    master->DestroyVoice();
+    xa2->Release();
+}
+
+TEST_CASE(SpatialEngine_NewEngineSupersedesPreviousLeakedEngineWithoutStorm) {
+    ScopedComInit com;
+    WrappedIXAudio2* xa2_1 = CreateLiveWrappedXAudio2();
+    WrappedIXAudio2* xa2_2 = CreateLiveWrappedXAudio2();
+
+    BridgeConfig cfg{};
+    cfg.mode = BridgeMode::Unified;
+    cfg.stereoBedMode = StereoBedMode::Stereo;
+    cfg.maxDynamicObjects = 128;
+
+    SpatialEngine engine1(xa2_1, cfg);
+    xa2_1->SetLifecycleSink(&engine1);
+    engine1.Start();
+
+    IXAudio2MasteringVoice27* master1 = nullptr;
+    REQUIRE(SUCCEEDED(xa2_1->CreateMasteringVoice(&master1, 2, 48000, 0, 0, nullptr)));
+
+    for (int i = 0; i < 80; ++i) {
+        auto s = engine1.GetStats();
+        if (s.streamActive && s.renderPasses >= 2u) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    REQUIRE(engine1.GetStats().streamActive);
+    REQUIRE(!engine1.IsSuperseded());
+
+    // Simulate Addictol bAudioSwitch creating a 2nd IXAudio2 + SpatialEngine
+    // WITHOUT releasing engine1 or destroying master1 first!
+    SpatialEngine engine2(xa2_2, cfg);
+    xa2_2->SetLifecycleSink(&engine2);
+    engine2.Start();
+
+    IXAudio2MasteringVoice27* master2 = nullptr;
+    REQUIRE(SUCCEEDED(xa2_2->CreateMasteringVoice(&master2, 2, 48000, 0, 0, nullptr)));
+
+    for (int i = 0; i < 120; ++i) {
+        auto s2 = engine2.GetStats();
+        if (s2.streamActive && s2.renderPasses >= 3u) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    // Hold for 250 ms to verify zero budget ping-pong / rebuild storm
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+
+    const SpatialEngineStats s1 = engine1.GetStats();
+    const SpatialEngineStats s2 = engine2.GetStats();
+
+    REQUIRE(engine1.IsSuperseded());
+    REQUIRE(xa2_1->IsEngineInvalidated());
+    REQUIRE(!s1.streamActive);
+    REQUIRE(!xa2_1->IsSpatialActive());
+    REQUIRE(s1.streamActivations <= 2u);
+
+    REQUIRE(!engine2.IsSuperseded());
+    REQUIRE(!xa2_2->IsEngineInvalidated());
+    REQUIRE(s2.streamActive);
+    REQUIRE(s2.renderPasses >= 3u);
+    REQUIRE(s2.streamActivations <= 2u);
+
+    master2->DestroyVoice();
+    xa2_2->SetLifecycleSink(nullptr);
+    engine2.Stop();
+    xa2_2->Release();
+
+    master1->DestroyVoice();
+    xa2_1->SetLifecycleSink(nullptr);
+    engine1.Stop();
+    xa2_1->Release();
+}
+
+TEST_CASE(WrappedXAudio2_InvalidatedEngineGuardsVoiceMutatorsAndCommitChanges) {
+    ScopedComInit com;
+    WrappedIXAudio2* xa2 = CreateLiveWrappedXAudio2();
+
+    IXAudio2MasteringVoice27* master = nullptr;
+    REQUIRE(SUCCEEDED(xa2->CreateMasteringVoice(&master, 2, 48000, 0, 0, nullptr)));
+
+    WAVEFORMATEX srcFmt = MakeFloatFmt(1, 48000);
+    IXAudio2SourceVoice27* src = nullptr;
+    REQUIRE(SUCCEEDED(xa2->CreateSourceVoice(&src, &srcFmt, 0, 2.0f, nullptr, nullptr, nullptr)));
+
+    REQUIRE(!xa2->IsEngineInvalidated());
+
+    // Simulate XAudio2_7 OnCriticalError(XAUDIO2_E_DEVICE_INVALIDATED)
+    xa2->OnEngineCriticalError(static_cast<HRESULT>(0x88960004));
+    REQUIRE(xa2->IsEngineInvalidated());
+    REQUIRE(!xa2->Staging()->IsSpatialCaptureEnabled());
+    REQUIRE(!xa2->Staging()->IsUnifiedMuteActive());
+
+    // Addictol StopAllSounds -> BSXAudio2GameSound::StopImpl calls Stop(0, 0) + FlushSourceBuffers()
+    // on dead engine voices; must return S_OK safely without hitting XAudio2_7.dll+0034C29
+    REQUIRE_EQ(src->Stop(0, 0), S_OK);
+    REQUIRE_EQ(src->FlushSourceBuffers(), S_OK);
+    REQUIRE_EQ(src->Start(0, 0), S_OK);
+    REQUIRE_EQ(src->SetVolume(0.5f, 0), S_OK);
+    float mat[2] = {0.5f, 0.5f};
+    REQUIRE_EQ(src->SetOutputMatrix(master, 1, 2, mat, 0), S_OK);
+    REQUIRE_EQ(xa2->CommitChanges(0), S_OK);
+
+    // PauseSpatialCaptureWithoutMatrixRestore must clear staging flags cleanly
+    xa2->PauseSpatialCaptureWithoutMatrixRestore();
+    REQUIRE(!xa2->Staging()->IsSpatialCaptureEnabled());
+    REQUIRE(!xa2->Staging()->IsUnifiedMuteActive());
+
+    // Creating new voices or starting engine after OnCriticalError must fail cleanly
+    // with XAUDIO2_E_DEVICE_INVALIDATED instead of entering XAudio2_7.dll+0034C29
+    constexpr HRESULT kDeviceInvalidated = static_cast<HRESULT>(0x88960004);
+    IXAudio2SourceVoice27* src2 = reinterpret_cast<IXAudio2SourceVoice27*>(1);
+    REQUIRE_EQ(xa2->CreateSourceVoice(&src2, &srcFmt, 0, 2.0f, nullptr, nullptr, nullptr), kDeviceInvalidated);
+    REQUIRE(src2 == nullptr);
+    IXAudio2SubmixVoice27* sub2 = reinterpret_cast<IXAudio2SubmixVoice27*>(1);
+    REQUIRE_EQ(xa2->CreateSubmixVoice(&sub2, 2, 48000, 0, 0, nullptr, nullptr), kDeviceInvalidated);
+    REQUIRE(sub2 == nullptr);
+    IXAudio2MasteringVoice27* master2 = reinterpret_cast<IXAudio2MasteringVoice27*>(1);
+    REQUIRE_EQ(xa2->CreateMasteringVoice(&master2, 2, 48000, 0, 0, nullptr), kDeviceInvalidated);
+    REQUIRE(master2 == nullptr);
+    REQUIRE_EQ(xa2->StartEngine(), kDeviceInvalidated);
+
+    src->DestroyVoice();
+    master->DestroyVoice();
+    xa2->Release();
+}

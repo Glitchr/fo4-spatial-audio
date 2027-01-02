@@ -2,8 +2,8 @@
 
 > Single source of truth for where `fo4-spatial-audio` is right now. Update this file at the end of every phase or milestone so any new session can resume without re-discovering state.
 
-**Current Phase:** v1.0.0 release-packaged and live-verified (Phases 1–3 + release packaging + 1 ms channel-linked look-ahead static bed limiter + 1 MiB log cap complete: `LICENSE`, user-facing `README.md`, commented root INI template, `VS_VERSION_INFO` `1.0.0.0` resource, `package_release.ps1`; live Fallout 4 `1.10.163.0` + Addictol 1.9.0 + JSRS + LOST Audio Tweaks verified across `260,379` passes with `dropped=0`)
-**Last Updated:** 2026-12-30
+**Current Phase:** v1.0.1 live-verified and release-packaged (70/70 unit tests + `hw_harness` + live Fallout 4 `1.10.163.0` + Addictol 1.9.0 verified across 11 consecutive live DTS:X <-> Windows Sonic <-> Off switches with zero crashes and ~120 ms handoffs; fixes `XAudio2_7.dll+0034C29` commit-drain crash and multi-engine budget storm, adds Windows Sonic / USB DAC static bed fallback & `> 96 kHz` `MasteringBedXAPO` chunking, and adds All-in-One FOMOD for MO2 Root Builder and Vortex Engine Injector)
+**Last Updated:** 2027-01-01
 
 ## Milestones
 

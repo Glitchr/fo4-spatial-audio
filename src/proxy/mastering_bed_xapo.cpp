@@ -58,17 +58,26 @@ void STDMETHODCALLTYPE MasteringBedXAPO::Process(
 
     const uint32_t totalCh = LockedChannels();
     const uint32_t bedCh = std::min(totalCh, kMaxBedChannels);
-    const uint32_t inFrames = std::min(inParam.ValidFrameCount, kMaxQuantumFrames);
+    const uint32_t totalInFrames = inParam.ValidFrameCount;
     QuantumPacket* pkt = staging_->ActivePacket();
 
     if (inParam.BufferFlags == XAPO_BUFFER_SILENT_27 ||
         inParam.pBuffer == nullptr ||
-        inFrames == 0u ||
+        totalInFrames == 0u ||
         bedCh == 0u) {
         if (pkt != nullptr && bedCh > 0u) {
-            const uint32_t outFrames = (inFrames > 0u)
-                ? std::min(inFrames, kMaxQuantumFrames)
-                : pkt->frameCount;
+            uint32_t outFrames = pkt->frameCount;
+            if (totalInFrames > 0u) {
+                const uint32_t sr = LockedSampleRate();
+                if (sr > 0u && sr != kSpatialSampleRate) {
+                    const uint64_t scaled =
+                        (static_cast<uint64_t>(totalInFrames) * kSpatialSampleRate + (sr / 2u)) / sr;
+                    outFrames = static_cast<uint32_t>(
+                        std::clamp<uint64_t>(scaled, 1ull, static_cast<uint64_t>(kMaxQuantumFrames)));
+                } else {
+                    outFrames = std::min(totalInFrames, kMaxQuantumFrames);
+                }
+            }
             pkt->bedChannels = bedCh;
             pkt->frameCount = outFrames;
             for (uint32_t ch = 0; ch < bedCh; ++ch) {
@@ -84,13 +93,20 @@ void STDMETHODCALLTYPE MasteringBedXAPO::Process(
     if (pkt != nullptr) {
         uint32_t outFrames = 0u;
         for (uint32_t ch = 0; ch < bedCh; ++ch) {
-            for (uint32_t i = 0; i < inFrames; ++i) {
-                scratchIn_[i] = interleaved[i * totalCh + ch];
+            uint32_t inOffset = 0u;
+            uint32_t chOut = 0u;
+            while (inOffset < totalInFrames && chOut < kMaxQuantumFrames) {
+                const uint32_t chunk = std::min(totalInFrames - inOffset, kMaxQuantumFrames);
+                for (uint32_t i = 0; i < chunk; ++i) {
+                    scratchIn_[i] = interleaved[(inOffset + i) * totalCh + ch];
+                }
+                const uint32_t produced = resamplers_[ch].Process(
+                    scratchIn_, chunk, pkt->bed[ch] + chOut, kMaxQuantumFrames - chOut);
+                chOut += produced;
+                inOffset += chunk;
             }
-            const uint32_t produced = resamplers_[ch].Process(
-                scratchIn_, inFrames, pkt->bed[ch], kMaxQuantumFrames);
-            if (ch == 0u || produced < outFrames) {
-                outFrames = produced;
+            if (ch == 0u || chOut < outFrames) {
+                outFrames = chOut;
             }
         }
         pkt->bedChannels = bedCh;

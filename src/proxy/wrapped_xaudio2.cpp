@@ -9,6 +9,8 @@ namespace fo4_spatial {
 
 namespace {
 
+constexpr HRESULT kXAudio2EDeviceInvalidated = static_cast<HRESULT>(0x88960004);
+
 uint32_t DefaultMaskForChannels(uint32_t channels) noexcept {
     switch (channels) {
         case 1u: return kSpeakerMono;
@@ -33,7 +35,11 @@ void STDMETHODCALLTYPE WrappedIXAudio2::EngineQuantumCallback::OnProcessingPassE
     }
 }
 
-void STDMETHODCALLTYPE WrappedIXAudio2::EngineQuantumCallback::OnCriticalError(HRESULT) {}
+void STDMETHODCALLTYPE WrappedIXAudio2::EngineQuantumCallback::OnCriticalError(HRESULT Error) {
+    if (owner_ != nullptr) {
+        owner_->OnEngineCriticalError(Error);
+    }
+}
 
 WrappedIXAudio2::WrappedIXAudio2(IXAudio2_27* realXAudio2, const BridgeConfig& initialConfig)
     : realXAudio2_(realXAudio2),
@@ -81,13 +87,42 @@ void WrappedIXAudio2::ApplyConfig(const BridgeConfig& cfg) {
     UpdateStagingFlagsLocked();
 }
 
-void WrappedIXAudio2::SetSpatialActive(bool active) {
+void WrappedIXAudio2::SetSpatialActive(bool active, bool allowUnifiedBedMute) {
     std::lock_guard<std::mutex> lock(voiceRegistryMutex_);
-    spatialActive_.store(active, std::memory_order_release);
+    const bool effectiveActive = active && !engineInvalidated_.load(std::memory_order_acquire);
+    spatialActive_.store(effectiveActive, std::memory_order_release);
+    allowUnifiedBedMute_.store(allowUnifiedBedMute, std::memory_order_release);
     std::vector<PromotionTransition> transitions;
-    graph_.SetSpatialActive(active, transitions);
-    ApplyTransitionsLocked(transitions);
+    graph_.SetSpatialActive(effectiveActive, transitions);
+    if (!engineInvalidated_.load(std::memory_order_acquire)) {
+        ApplyTransitionsLocked(transitions);
+    }
     UpdateStagingFlagsLocked();
+}
+
+void WrappedIXAudio2::PauseSpatialCaptureWithoutMatrixRestore() noexcept {
+    staging_.SetSpatialCaptureEnabled(false);
+    staging_.SetUnifiedMuteActive(false);
+}
+
+void WrappedIXAudio2::OnEngineCriticalError(HRESULT error) noexcept {
+    const bool first = !engineInvalidated_.exchange(true, std::memory_order_acq_rel);
+    spatialActive_.store(false, std::memory_order_release);
+    staging_.SetSpatialCaptureEnabled(false);
+    staging_.SetUnifiedMuteActive(false);
+    if (first) {
+        GlobalLogger().Log(
+            LogLevel::Warn,
+            "XAudio2 OnCriticalError(hr=0x%08X); shielding invalidated engine from XAudio2_7 CommitChanges null-deref",
+            static_cast<unsigned>(error));
+    }
+}
+
+void WrappedIXAudio2::MarkEngineSuperseded() noexcept {
+    engineInvalidated_.store(true, std::memory_order_release);
+    spatialActive_.store(false, std::memory_order_release);
+    staging_.SetSpatialCaptureEnabled(false);
+    staging_.SetUnifiedMuteActive(false);
 }
 
 void WrappedIXAudio2::SetDynamicBudget(uint32_t maxDynamicSlots) {
@@ -98,9 +133,15 @@ void WrappedIXAudio2::SetDynamicBudget(uint32_t maxDynamicSlots) {
 }
 
 void WrappedIXAudio2::UpdateStagingFlagsLocked() noexcept {
-    const bool active = spatialActive_.load(std::memory_order_acquire) && (activeMastering_ != nullptr);
+    const bool active =
+        !engineInvalidated_.load(std::memory_order_acquire) &&
+        spatialActive_.load(std::memory_order_acquire) &&
+        (activeMastering_ != nullptr);
     staging_.SetSpatialCaptureEnabled(active);
-    const bool unified = active && (bridgeMode_.load(std::memory_order_acquire) == BridgeMode::Unified);
+    const bool unified =
+        active &&
+        allowUnifiedBedMute_.load(std::memory_order_acquire) &&
+        (bridgeMode_.load(std::memory_order_acquire) == BridgeMode::Unified);
     staging_.SetUnifiedMuteActive(unified);
 }
 
@@ -175,6 +216,9 @@ void WrappedIXAudio2::UnwrapSendList(
 }
 
 void WrappedIXAudio2::ApplyTransitionsLocked(const std::vector<PromotionTransition>& transitions) noexcept {
+    if (engineInvalidated_.load(std::memory_order_acquire)) {
+        return;
+    }
     for (const auto& t : transitions) {
         auto it = idToEntry_.find(t.voiceId);
         if (it != idToEntry_.end() && it->second.sourcePtr != nullptr) {
@@ -318,6 +362,9 @@ HRESULT STDMETHODCALLTYPE WrappedIXAudio2::CreateSourceVoice(
         return E_POINTER;
     }
     *ppSourceVoice = nullptr;
+    if (engineInvalidated_.load(std::memory_order_acquire)) {
+        return kXAudio2EDeviceInvalidated;
+    }
 
     std::vector<XAUDIO2_SEND_DESCRIPTOR_27> realSends;
     XAUDIO2_VOICE_SENDS_27 realList{};
@@ -393,6 +440,9 @@ HRESULT STDMETHODCALLTYPE WrappedIXAudio2::CreateSubmixVoice(
         return E_POINTER;
     }
     *ppSubmixVoice = nullptr;
+    if (engineInvalidated_.load(std::memory_order_acquire)) {
+        return kXAudio2EDeviceInvalidated;
+    }
 
     std::vector<XAUDIO2_SEND_DESCRIPTOR_27> realSends;
     XAUDIO2_VOICE_SENDS_27 realList{};
@@ -445,6 +495,9 @@ HRESULT STDMETHODCALLTYPE WrappedIXAudio2::CreateMasteringVoice(
         return E_POINTER;
     }
     *ppMasteringVoice = nullptr;
+    if (engineInvalidated_.load(std::memory_order_acquire)) {
+        return kXAudio2EDeviceInvalidated;
+    }
 
     uint32_t devChannels = 2u;
     uint32_t devMask = 0u;
@@ -547,14 +600,23 @@ HRESULT STDMETHODCALLTYPE WrappedIXAudio2::CreateMasteringVoice(
 }
 
 HRESULT STDMETHODCALLTYPE WrappedIXAudio2::StartEngine() {
+    if (engineInvalidated_.load(std::memory_order_acquire)) {
+        return kXAudio2EDeviceInvalidated;
+    }
     return realXAudio2_->StartEngine();
 }
 
 void STDMETHODCALLTYPE WrappedIXAudio2::StopEngine() {
+    if (engineInvalidated_.load(std::memory_order_acquire)) {
+        return;
+    }
     realXAudio2_->StopEngine();
 }
 
 HRESULT STDMETHODCALLTYPE WrappedIXAudio2::CommitChanges(UINT32 OperationSet) {
+    if (engineInvalidated_.load(std::memory_order_acquire)) {
+        return S_OK;
+    }
     const HRESULT hr = realXAudio2_->CommitChanges(OperationSet);
     if (SUCCEEDED(hr)) {
         std::lock_guard<std::mutex> lock(voiceRegistryMutex_);

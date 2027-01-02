@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://qconsulting.ca/fo3/ModConfig5.0.xsd">
+    <moduleName>Spatial Audio Bridge</moduleName>
+    <installSteps order="Explicit">
+        <installStep name="Choose Mod Manager Layout">
+            <optionalFileGroups order="Explicit">
+                <group name="Install Method" type="SelectExactlyOne">
+                    <plugins order="Explicit">
+                        <plugin name="Mod Organizer 2 with Root Builder (Recommended for MO2)">
+                            <description>Installs x3daudio1_7.dll and x3daudio1_7_spatial.ini into a Root\ folder so MO2's Root Builder plugin deploys them automatically next to Fallout4.exe on launch and cleans them up on exit. Tracks Nexus updates in one mod entry.
+
+Requires the Root Builder plugin for MO2. If you do not use Root Builder, install the separate Manual zip into your Fallout 4 root folder instead.</description>
+                            <files>
+                                <folder source="core" destination="Root" priority="0" />
+                            </files>
+                            <conditionFlags>
+                                <flag name="InstallLayout">MO2RootBuilder</flag>
+                            </conditionFlags>
+                            <typeDescriptor>
+                                <type name="Recommended" />
+                            </typeDescriptor>
+                        </plugin>
+                        <plugin name="Vortex (Set Mod Type to Engine Injector)">
+                            <description>Installs x3daudio1_7.dll and x3daudio1_7_spatial.ini at the mod root (and optional MCM files under Data\MCM\).
+
+IMPORTANT for Vortex: After installing, double-click this mod in Vortex's Mods tab, change Mod Type from Default to Engine Injector (dinput), and click Deploy Mods. Vortex will then deploy the DLL next to Fallout4.exe and the MCM files into Data\MCM\ automatically.</description>
+                            <files>
+                                <folder source="core" destination="" priority="0" />
+                            </files>
+                            <conditionFlags>
+                                <flag name="InstallLayout">VortexEngineInjector</flag>
+                            </conditionFlags>
+                            <typeDescriptor>
+                                <type name="Optional" />
+                            </typeDescriptor>
+                        </plugin>
+                        <plugin name="MCM Addon Only (Manual DLL Install)">
+                            <description>Skips the DLL and installs only the optional zero-ESP MCM menu into Data\MCM\. Choose this if you are using MO2 without Root Builder and already extracted x3daudio1_7.dll and x3daudio1_7_spatial.ini manually into your Fallout 4 root folder.</description>
+                            <conditionFlags>
+                                <flag name="InstallLayout">McmOnly</flag>
+                            </conditionFlags>
+                            <typeDescriptor>
+                                <type name="Optional" />
+                            </typeDescriptor>
+                        </plugin>
+                    </plugins>
+                </group>
+            </optionalFileGroups>
+        </installStep>
+        <installStep name="Optional MCM Settings Menu">
+            <optionalFileGroups order="Explicit">
+                <group name="In-Game Configuration" type="SelectAny">
+                    <plugins order="Explicit">
+                        <plugin name="Zero-ESP MCM Addon (Recommended if using F4SE + MCM)">
+                            <description>Adds "Spatial Audio Bridge" under Mod Configuration in-game so you can tweak settings live (hot-reloads within ~500 ms, no restart needed). Zero ESP plugins.
+
+Requires Mod Configuration Menu (and F4SE). Leave unchecked if you do not use F4SE/MCM; you can still edit x3daudio1_7_spatial.ini directly.</description>
+                            <conditionFlags>
+                                <flag name="InstallMcm">Yes</flag>
+                            </conditionFlags>
+                            <typeDescriptor>
+                                <type name="Recommended" />
+                            </typeDescriptor>
+                        </plugin>
+                    </plugins>
+                </group>
+            </optionalFileGroups>
+        </installStep>
+    </installSteps>
+    <conditionalFileInstalls>
+        <patterns>
+            <pattern>
+                <dependencies operator="And">
+                    <flagDependency flag="InstallLayout" value="MO2RootBuilder" />
+                    <flagDependency flag="InstallMcm" value="Yes" />
+                </dependencies>
+                <files>
+                    <folder source="mcm\MCM" destination="MCM" priority="0" />
+                </files>
+            </pattern>
+            <pattern>
+                <dependencies operator="And">
+                    <flagDependency flag="InstallLayout" value="VortexEngineInjector" />
+                    <flagDependency flag="InstallMcm" value="Yes" />
+                </dependencies>
+                <files>
+                    <folder source="mcm\MCM" destination="Data\MCM" priority="0" />
+                </files>
+            </pattern>
+            <pattern>
+                <dependencies operator="And">
+                    <flagDependency flag="InstallLayout" value="McmOnly" />
+                    <flagDependency flag="InstallMcm" value="Yes" />
+                </dependencies>
+                <files>
+                    <folder source="mcm\MCM" destination="MCM" priority="0" />
+                </files>
+            </pattern>
+        </patterns>
+    </conditionalFileInstalls>
+</config>

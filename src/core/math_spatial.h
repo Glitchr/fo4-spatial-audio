@@ -61,6 +61,15 @@ uint32_t SpeakerMaskToSpatialBedOrder(
     StereoBedMode stereoBedMode,
     uint32_t outAudioObjectTypes[kMaxBedChannels]) noexcept;
 
+// Computes a safe fallback static bed channel layout if the Spatial Audio
+// provider rejects the primary mask (e.g., StereoLeft|StereoRight -> FrontLeft|FrontRight).
+// Returns the fallback channel count (> 0), or 0 when no lossless static fallback
+// exists (caller should fall back to Split mode with XAudio2's bed unmuted so no
+// channel such as FrontCenter is ever silently dropped).
+uint32_t ResolveFallbackStaticBedTypes(
+    uint32_t bedChannels,
+    uint32_t inOutAudioObjectTypes[kMaxBedChannels]) noexcept;
+
 // Peak ceiling for the static bed look-ahead limiter so binauralized surround beds
 // stay cleanly below DTS:X / Atmos / Windows Sonic's internal brickwall (~0.985)
 // while leaving normal audio (< ceiling) at exact 1.0 unity loudness.

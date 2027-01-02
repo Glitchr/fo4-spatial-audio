@@ -35,8 +35,14 @@ public:
     // Control-plane Spatial Engine API
     void SetLifecycleSink(ISpatialLifecycleSink* sink) noexcept;
     void ApplyConfig(const BridgeConfig& cfg);
-    void SetSpatialActive(bool active);
+    void SetSpatialActive(bool active, bool allowUnifiedBedMute = true);
+    void PauseSpatialCaptureWithoutMatrixRestore() noexcept;
     void SetDynamicBudget(uint32_t maxDynamicSlots);
+    void OnEngineCriticalError(HRESULT error) noexcept;
+    void MarkEngineSuperseded() noexcept;
+    bool IsEngineInvalidated() const noexcept {
+        return engineInvalidated_.load(std::memory_order_acquire);
+    }
 
     QuantumRingBuffer* RingBuffer() const noexcept { return ringBuffer_.get(); }
     QuantumStagingContext* Staging() noexcept { return &staging_; }
@@ -175,6 +181,8 @@ private:
     std::atomic<uint32_t> masteringChannelMask_{0x3u};
 
     std::atomic<bool> spatialActive_{false};
+    std::atomic<bool> allowUnifiedBedMute_{true};
+    std::atomic<bool> engineInvalidated_{false};
     std::atomic<BridgeMode> bridgeMode_{BridgeMode::Unified};
     std::atomic<bool> bypassEffectSubmixes_{false};
     ISpatialLifecycleSink* lifecycleSink_ = nullptr;

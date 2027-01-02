@@ -500,3 +500,25 @@ TEST_CASE(MathSpatial_LiveX3DAudio17L1ParityAndLfePreserve) {
 
     FreeLibrary(hMod);
 }
+
+TEST_CASE(MathSpatial_ResolveFallbackStaticBedMask) {
+    uint32_t bedTypes[kMaxBedChannels] = {};
+    bedTypes[0] = kAudioObjectTypeStereoLeft;
+    bedTypes[1] = kAudioObjectTypeStereoRight;
+
+    // 2.0 StereoLeft|StereoRight falls back to FrontLeft|FrontRight
+    const uint32_t fallbackCount = ResolveFallbackStaticBedTypes(2u, bedTypes);
+    REQUIRE_EQ(fallbackCount, 2u);
+    REQUIRE_EQ(bedTypes[0], kAudioObjectTypeFrontLeft);
+    REQUIRE_EQ(bedTypes[1], kAudioObjectTypeFrontRight);
+
+    // Already FrontLeft|FrontRight -> no further static fallback (returns 0 -> Split fallback)
+    REQUIRE_EQ(ResolveFallbackStaticBedTypes(2u, bedTypes), 0u);
+
+    // 7.1 bed -> returns 0 (never silently drops FrontCenter; signals Split fallback)
+    uint32_t surround[kMaxBedChannels] = {};
+    const uint32_t n = SpeakerMaskToSpatialBedOrder(
+        kSpeaker7Point1Surround, 8, StereoBedMode::Stereo, surround);
+    REQUIRE_EQ(n, 8u);
+    REQUIRE_EQ(ResolveFallbackStaticBedTypes(n, surround), 0u);
+}
